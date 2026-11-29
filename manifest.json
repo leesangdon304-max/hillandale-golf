@@ -1,0 +1,27 @@
+{
+  "name": "Hillandale Golf Tracker",
+  "short_name": "Hillandale",
+  "description": "Personal 18-hole golf score & shot tracker for Hillandale Golf Course (Par 71).",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f1f5f2",
+  "theme_color": "#14532d",
+  "icons": [
+    {
+      "src": "icon-180.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
