@@ -1581,12 +1581,11 @@ If multiple images are provided (e.g. front 9 and back 9, or yardage side and ra
         imgBlocks.push({ type: 'image', data: b.data, mime_type: b.mime_type });
       }
 
-      const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+      const resp = await fetch('https://generativelanguage.googleapis.com/v1/interactions', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'x-goog-api-key': apiKey,
-          'Api-Revision': '2026-05-20',
         },
         body: JSON.stringify({
           model: 'gemini-4-hydrogen',
@@ -1605,8 +1604,8 @@ If multiple images are provided (e.g. front 9 and back 9, or yardage side and ra
 
       const respJson = await resp.json().catch(() => ({}));
       if (!resp.ok) {
-        const msg = respJson?.error?.message || `HTTP ${resp.status}`;
-        throw new Error(msg);
+        const msg = respJson?.error?.message || JSON.stringify(respJson) || `HTTP ${resp.status}`;
+        throw new Error(`HTTP ${resp.status}: ${msg}`);
       }
 
       const text = extractInteractionText(respJson);

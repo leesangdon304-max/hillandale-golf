@@ -1,4 +1,4 @@
-// Multi-Course Golf Library (Hillandale, UNC Finley, Bryan Park Champions & Players) + 12 Imported Hillandale Rounds
+// Multi-Course Golf Library (Hillandale, UNC Finley, Bryan Park Champions & Players, Occoneechee) + 12 Imported Hillandale Rounds
 window.BUILT_IN_COURSES = [
   {
     "id": "hillandale",
@@ -1092,6 +1092,273 @@ window.BUILT_IN_COURSES = [
           "White": 422,
           "Gold": 392,
           "Red": 351
+        }
+      }
+    ]
+  },
+  {
+    "id": "occoneechee",
+    "name": "Occoneechee Golf Club",
+    "city": "Hillsborough, NC",
+    "defaultTee": "White",
+    "builtIn": true,
+    "tees": [
+      {
+        "name": "Blue",
+        "color": "#2563eb",
+        "rating": 69.5,
+        "slope": 123,
+        "isLadies": false,
+        "out": 3163,
+        "in": 3138,
+        "yards": 6301
+      },
+      {
+        "name": "White",
+        "color": "#94a3b8",
+        "rating": 68.1,
+        "slope": 118,
+        "isLadies": false,
+        "out": 2967,
+        "in": 2984,
+        "yards": 5951
+      },
+      {
+        "name": "Gold",
+        "color": "#eab308",
+        "rating": 64.2,
+        "slope": 107,
+        "isLadies": false,
+        "out": 2553,
+        "in": 2608,
+        "yards": 5161
+      },
+      {
+        "name": "Red",
+        "color": "#dc2626",
+        "rating": 67.8,
+        "slope": 115,
+        "isLadies": true,
+        "out": 2404,
+        "in": 2502,
+        "yards": 4906
+      }
+    ],
+    "holes": [
+      {
+        "hole": 1,
+        "par": 4,
+        "parLadies": 4,
+        "hcp": 17,
+        "yards": {
+          "Blue": 294,
+          "White": 281,
+          "Gold": 260,
+          "Red": 254
+        }
+      },
+      {
+        "hole": 2,
+        "par": 4,
+        "parLadies": 4,
+        "hcp": 3,
+        "yards": {
+          "Blue": 400,
+          "White": 380,
+          "Gold": 352,
+          "Red": 340
+        }
+      },
+      {
+        "hole": 3,
+        "par": 3,
+        "parLadies": 3,
+        "hcp": 11,
+        "yards": {
+          "Blue": 155,
+          "White": 130,
+          "Gold": 105,
+          "Red": 96
+        }
+      },
+      {
+        "hole": 4,
+        "par": 4,
+        "parLadies": 4,
+        "hcp": 5,
+        "yards": {
+          "Blue": 368,
+          "White": 356,
+          "Gold": 285,
+          "Red": 277
+        }
+      },
+      {
+        "hole": 5,
+        "par": 5,
+        "parLadies": 5,
+        "hcp": 7,
+        "yards": {
+          "Blue": 484,
+          "White": 469,
+          "Gold": 421,
+          "Red": 414
+        }
+      },
+      {
+        "hole": 6,
+        "par": 4,
+        "parLadies": 4,
+        "hcp": 1,
+        "yards": {
+          "Blue": 412,
+          "White": 391,
+          "Gold": 345,
+          "Red": 267
+        }
+      },
+      {
+        "hole": 7,
+        "par": 5,
+        "parLadies": 5,
+        "hcp": 9,
+        "yards": {
+          "Blue": 510,
+          "White": 467,
+          "Gold": 420,
+          "Red": 410
+        }
+      },
+      {
+        "hole": 8,
+        "par": 3,
+        "parLadies": 3,
+        "hcp": 15,
+        "yards": {
+          "Blue": 149,
+          "White": 131,
+          "Gold": 90,
+          "Red": 80
+        }
+      },
+      {
+        "hole": 9,
+        "par": 4,
+        "parLadies": 4,
+        "hcp": 13,
+        "yards": {
+          "Blue": 391,
+          "White": 362,
+          "Gold": 275,
+          "Red": 266
+        }
+      },
+      {
+        "hole": 10,
+        "par": 3,
+        "parLadies": 3,
+        "hcp": 16,
+        "yards": {
+          "Blue": 168,
+          "White": 158,
+          "Gold": 145,
+          "Red": 137
+        }
+      },
+      {
+        "hole": 11,
+        "par": 4,
+        "parLadies": 4,
+        "hcp": 4,
+        "yards": {
+          "Blue": 382,
+          "White": 366,
+          "Gold": 313,
+          "Red": 305
+        }
+      },
+      {
+        "hole": 12,
+        "par": 4,
+        "parLadies": 4,
+        "hcp": 14,
+        "yards": {
+          "Blue": 352,
+          "White": 334,
+          "Gold": 285,
+          "Red": 277
+        }
+      },
+      {
+        "hole": 13,
+        "par": 4,
+        "parLadies": 4,
+        "hcp": 12,
+        "yards": {
+          "Blue": 393,
+          "White": 370,
+          "Gold": 340,
+          "Red": 311
+        }
+      },
+      {
+        "hole": 14,
+        "par": 4,
+        "parLadies": 4,
+        "hcp": 10,
+        "yards": {
+          "Blue": 396,
+          "White": 380,
+          "Gold": 329,
+          "Red": 323
+        }
+      },
+      {
+        "hole": 15,
+        "par": 4,
+        "parLadies": 4,
+        "hcp": 2,
+        "yards": {
+          "Blue": 422,
+          "White": 412,
+          "Gold": 353,
+          "Red": 341
+        }
+      },
+      {
+        "hole": 16,
+        "par": 3,
+        "parLadies": 3,
+        "hcp": 8,
+        "yards": {
+          "Blue": 175,
+          "White": 157,
+          "Gold": 134,
+          "Red": 118
+        }
+      },
+      {
+        "hole": 17,
+        "par": 5,
+        "parLadies": 5,
+        "hcp": 18,
+        "yards": {
+          "Blue": 469,
+          "White": 453,
+          "Gold": 400,
+          "Red": 393
+        }
+      },
+      {
+        "hole": 18,
+        "par": 4,
+        "parLadies": 4,
+        "hcp": 6,
+        "yards": {
+          "Blue": 381,
+          "White": 354,
+          "Gold": 309,
+          "Red": 297
         }
       }
     ]

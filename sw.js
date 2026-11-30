@@ -1,10 +1,10 @@
-const CACHE_NAME = 'hillandale-golf-v12';
+const CACHE_NAME = 'hillandale-golf-v13';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=12',
-  './data.js?v=12',
-  './app.js?v=12',
+  './styles.css?v=13',
+  './data.js?v=13',
+  './app.js?v=13',
   './manifest.json',
   './icon.svg',
   './icon-180.png',
@@ -25,12 +25,15 @@ self.addEventListener('activate', event => {
   );
 });
 
-// Network-first bypassing HTTP cache when online; falls back to cache when offline
+// Only handle same-origin GET requests; never intercept cross-origin API calls (e.g. Gemini)
 self.addEventListener('fetch', event => {
+  if (event.request.method !== 'GET') return;
+  if (!event.request.url.startsWith(self.location.origin)) return;
+
   event.respondWith(
     fetch(event.request, { cache: 'no-cache' })
       .then(resp => {
-        if (resp && resp.ok && event.request.method === 'GET') {
+        if (resp && resp.ok) {
           const clone = resp.clone();
           caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
         }
