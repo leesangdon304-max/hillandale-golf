@@ -1581,7 +1581,7 @@ If multiple images are provided (e.g. front 9 and back 9, or yardage side and ra
         imgBlocks.push({ type: 'image', data: b.data, mime_type: b.mime_type });
       }
 
-      const resp = await fetch('https://generativelanguage.googleapis.com/v1/interactions', {
+      const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

@@ -1,10 +1,10 @@
-const CACHE_NAME = 'hillandale-golf-v13';
+const CACHE_NAME = 'hillandale-golf-v14';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=13',
-  './data.js?v=13',
-  './app.js?v=13',
+  './styles.css?v=14',
+  './data.js?v=14',
+  './app.js?v=14',
   './manifest.json',
   './icon.svg',
   './icon-180.png',
