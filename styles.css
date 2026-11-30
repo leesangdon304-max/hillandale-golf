@@ -891,3 +891,68 @@ code {
   text-align: center;
 }
 
+.scan-dropzone {
+  border: 2px dashed var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface-alt);
+  padding: 16px 14px;
+  text-align: center;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.scan-dropzone:hover,
+.scan-dropzone.dragover {
+  border-color: var(--green-600);
+  background: var(--green-100);
+}
+
+.scan-status {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.scan-status.loading {
+  background: var(--blue-100);
+  color: #1e3a8a;
+}
+
+.scan-status.error {
+  background: var(--red-100);
+  color: #991b1b;
+}
+
+.scan-preview {
+  margin-top: 12px;
+  border: 1.5px solid var(--green-600);
+  border-radius: 11px;
+  padding: 12px;
+  background: #f6fdf8;
+}
+
+.key-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.key-row input {
+  flex: 1;
+  min-width: 180px;
+  border: 1.5px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 10px;
+  font-size: 13px;
+  font-family: inherit;
+  background: var(--surface-alt);
+}
+
+

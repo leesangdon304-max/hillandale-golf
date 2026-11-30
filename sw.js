@@ -1,10 +1,10 @@
-const CACHE_NAME = 'hillandale-golf-v10';
+const CACHE_NAME = 'hillandale-golf-v12';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css',
-  './data.js',
-  './app.js',
+  './styles.css?v=12',
+  './data.js?v=12',
+  './app.js?v=12',
   './manifest.json',
   './icon.svg',
   './icon-180.png',
@@ -25,10 +25,10 @@ self.addEventListener('activate', event => {
   );
 });
 
-// Network-first so local updates appear immediately; falls back to cache when offline
+// Network-first bypassing HTTP cache when online; falls back to cache when offline
 self.addEventListener('fetch', event => {
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: 'no-cache' })
       .then(resp => {
         if (resp && resp.ok && event.request.method === 'GET') {
           const clone = resp.clone();

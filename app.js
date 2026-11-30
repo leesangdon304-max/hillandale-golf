@@ -4,6 +4,7 @@
   const STORAGE_ROUNDS = 'golf_rounds_v3';
   const STORAGE_ACTIVE = 'golf_active_round_v3';
   const STORAGE_CUSTOM_COURSES = 'golf_custom_courses_v1';
+  const STORAGE_API_KEY = 'golf_gemini_api_key_v1';
   const LEGACY_ROUNDS_KEYS = ['hillandale_rounds_v2', 'hillandale_rounds_v1'];
   const LEGACY_ACTIVE_KEY = 'hillandale_active_round_v2';
 
@@ -29,6 +30,10 @@
     customCourses: loadCustomCourses(),
     rounds: [],
     activeRound: null,
+    scanBusy: false,
+    scanError: '',
+    scannedCourse: null,
+    editingApiKey: false,
   };
 
   state.rounds = loadRounds();
@@ -1411,11 +1416,394 @@
     });
   }
 
+  // ---------- SCORECARD PHOTO SCANNER (GEMINI API) ----------
+  function getApiKey() {
+    return (localStorage.getItem(STORAGE_API_KEY) || '').trim();
+  }
+
+  function setApiKey(key) {
+    const clean = (key || '').trim();
+    if (clean) localStorage.setItem(STORAGE_API_KEY, clean);
+    else localStorage.removeItem(STORAGE_API_KEY);
+  }
+
+  function inferTeeColor(name) {
+    const n = String(name || '').toLowerCase();
+    if (n.includes('black') || n.includes('champ') || n.includes('tip')) return '#1e293b';
+    if (n.includes('blue')) return '#2563eb';
+    if (n.includes('white')) return '#94a3b8';
+    if (n.includes('gold') || n.includes('yellow') || n.includes('senior')) return '#eab308';
+    if (n.includes('green')) return '#16a34a';
+    if (n.includes('red') || n.includes('lad') || n.includes('forward')) return '#dc2626';
+    if (n.includes('silver') || n.includes('gray') || n.includes('grey')) return '#64748b';
+    return '#475569';
+  }
+
+  function fileToBase64Jpeg(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Could not read image file'));
+      reader.onload = () => {
+        const dataUrl = reader.result;
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const maxDim = 1800;
+            let w = img.naturalWidth || img.width;
+            let h = img.naturalHeight || img.height;
+            if (w > maxDim || h > maxDim) {
+              const scale = maxDim / Math.max(w, h);
+              w = Math.round(w * scale);
+              h = Math.round(h * scale);
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, w, h);
+            const jpegUrl = canvas.toDataURL('image/jpeg', 0.86);
+            resolve({ data: jpegUrl.split(',')[1], mime_type: 'image/jpeg' });
+          } catch (_) {
+            const b64 = String(dataUrl).split(',')[1];
+            resolve({ data: b64, mime_type: file.type || 'image/jpeg' });
+          }
+        };
+        img.onerror = () => {
+          const b64 = String(dataUrl).split(',')[1];
+          resolve({ data: b64, mime_type: file.type || 'image/jpeg' });
+        };
+        img.src = dataUrl;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function extractInteractionText(respJson) {
+    if (respJson && respJson.output_text) return respJson.output_text;
+    const steps = Array.isArray(respJson?.steps) ? respJson.steps : [];
+    const parts = [];
+    for (let i = steps.length - 1; i >= 0; i -= 1) {
+      const step = steps[i];
+      if (step.type === 'user_input') break;
+      if (step.type === 'model_output' && Array.isArray(step.content)) {
+        for (let j = step.content.length - 1; j >= 0; j -= 1) {
+          const item = step.content[j];
+          if (item.type === 'text' && item.text) parts.push(item.text);
+        }
+      }
+    }
+    return parts.reverse().join('');
+  }
+
+  const COURSE_SCAN_SCHEMA = {
+    type: 'object',
+    properties: {
+      name: { type: 'string', description: 'Golf course name.' },
+      city: { type: 'string', description: 'City and state if visible, otherwise empty string.' },
+      defaultTee: { type: 'string', description: 'Recommended standard men tee name (e.g. White or Blue).' },
+      tees: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            name: { type: 'string', description: 'Tee color/name (e.g. Blue, White, Gold, Red).' },
+            rating: { type: 'number', description: 'Course rating (e.g. 70.2). Estimate ~par if not shown.' },
+            slope: { type: 'integer', description: 'Slope rating (e.g. 124). Estimate 120 if not shown.' },
+            isLadies: { type: 'boolean', description: 'True if this is the forward/ladies/red tee box.' },
+          },
+          required: ['name', 'rating', 'slope', 'isLadies'],
+        },
+      },
+      holes: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            hole: { type: 'integer', description: 'Hole number 1 to 18.' },
+            par: { type: 'integer', description: 'Mens par (3, 4, or 5).' },
+            parLadies: { type: 'integer', description: 'Ladies par if shown, else same as mens par.' },
+            hcp: { type: 'integer', description: 'Mens handicap/stroke index (1-18).' },
+            yards: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  tee: { type: 'string' },
+                  yards: { type: 'integer' },
+                },
+                required: ['tee', 'yards'],
+              },
+            },
+          },
+          required: ['hole', 'par', 'parLadies', 'hcp', 'yards'],
+        },
+      },
+    },
+    required: ['name', 'city', 'defaultTee', 'tees', 'holes'],
+  };
+
+  const COURSE_SCAN_PROMPT = `Extract the complete 18-hole golf course scorecard layout from the provided image(s).
+Read:
+1. Course name and city/state (if printed).
+2. Up to 5 main tee boxes (e.g., Black, Blue, White, Gold, Red, Green) with their Course Rating and Slope (if Rating/Slope isn't printed on the image, use sensible defaults like rating = par, slope = 120).
+3. All 18 holes (1 through 18) with:
+   - hole (1-18)
+   - par (Men's par: 3, 4, or 5)
+   - parLadies (Ladies' par if printed separately, otherwise same as Men's par)
+   - hcp (Men's stroke index / handicap 1-18)
+   - yards: array of { tee, yards } matching the exact tee names in the tees array.
+If multiple images are provided (e.g. front 9 and back 9, or yardage side and rating side), merge them into one complete 18-hole course.`;
+
+  async function scanScorecardImages(fileList) {
+    const apiKey = getApiKey();
+    if (!apiKey) {
+      state.scanError = 'Please save your Gemini API key above first.';
+      state.editingApiKey = true;
+      render();
+      return;
+    }
+
+    const files = Array.from(fileList || []).filter(f => f.type.startsWith('image/') || /\.(png|jpe?g|webp|heic|heif)$/i.test(f.name));
+    if (!files.length) {
+      showToast('Please select an image file');
+      return;
+    }
+
+    state.scanBusy = true;
+    state.scanError = '';
+    state.scannedCourse = null;
+    render();
+
+    try {
+      const imgBlocks = [];
+      for (const f of files) {
+        const b = await fileToBase64Jpeg(f);
+        imgBlocks.push({ type: 'image', data: b.data, mime_type: b.mime_type });
+      }
+
+      const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+          'Api-Revision': '2026-05-20',
+        },
+        body: JSON.stringify({
+          model: 'gemini-4-hydrogen',
+          store: false,
+          input: [
+            { type: 'text', text: COURSE_SCAN_PROMPT },
+            ...imgBlocks,
+          ],
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: COURSE_SCAN_SCHEMA,
+          },
+        }),
+      });
+
+      const respJson = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        const msg = respJson?.error?.message || `HTTP ${resp.status}`;
+        throw new Error(msg);
+      }
+
+      const text = extractInteractionText(respJson);
+      if (!text) throw new Error('Empty response from Gemini API.');
+      const raw = JSON.parse(text);
+
+      if (!Array.isArray(raw.holes) || raw.holes.length < 9) {
+        throw new Error('Could not detect hole data in this image. Try a clearer, flat photo of the scorecard.');
+      }
+
+      // Normalize into app course schema
+      const holeMap = new Map();
+      for (const h of raw.holes) {
+        const num = Number(h.hole);
+        if (num >= 1 && num <= 18) {
+          const yObj = {};
+          if (Array.isArray(h.yards)) {
+            for (const pair of h.yards) {
+              if (pair && pair.tee && pair.yards) yObj[pair.tee] = Number(pair.yards);
+            }
+          }
+          holeMap.set(num, {
+            hole: num,
+            par: Math.min(6, Math.max(3, Number(h.par) || 4)),
+            parLadies: Math.min(6, Math.max(3, Number(h.parLadies) || Number(h.par) || 4)),
+            hcp: Math.min(18, Math.max(1, Number(h.hcp) || num)),
+            yards: yObj,
+          });
+        }
+      }
+      const holes = [];
+      for (let i = 1; i <= 18; i += 1) {
+        holes.push(holeMap.get(i) || { hole: i, par: 4, parLadies: 4, hcp: i, yards: {} });
+      }
+
+      const rawTees = Array.isArray(raw.tees) && raw.tees.length
+        ? raw.tees
+        : [{ name: 'White', rating: 70.0, slope: 120, isLadies: false }];
+
+      const tees = rawTees.map(t => {
+        const tn = String(t.name || 'White').trim();
+        const outY = holes.slice(0, 9).reduce((a, h) => a + (h.yards[tn] || 0), 0);
+        const inY = holes.slice(9).reduce((a, h) => a + (h.yards[tn] || 0), 0);
+        return {
+          name: tn,
+          color: inferTeeColor(tn),
+          rating: Number(t.rating) || 70.0,
+          slope: Math.round(Number(t.slope) || 120),
+          isLadies: Boolean(t.isLadies) || tn.toLowerCase() === 'red',
+          out: outY,
+          in: inY,
+          yards: outY + inY,
+        };
+      });
+
+      const name = String(raw.name || 'Scanned Course').trim();
+      const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `course-${Date.now()}`;
+      const defTee = tees.some(t => t.name === raw.defaultTee) ? raw.defaultTee : tees[0].name;
+
+      state.scannedCourse = {
+        id,
+        name,
+        city: String(raw.city || '').trim(),
+        defaultTee: defTee,
+        builtIn: false,
+        tees,
+        holes,
+      };
+      showToast(`Scanned ${name}! Review & save below.`);
+    } catch (err) {
+      state.scanError = `Scan failed: ${err.message || err}`;
+    } finally {
+      state.scanBusy = false;
+      render();
+    }
+  }
+
   // ---------- COURSES TAB ----------
   function renderCoursesTab(main) {
     const courses = allCourses();
+    const savedKey = getApiKey();
+    const showKeyInput = !savedKey || state.editingApiKey;
+    const sc = state.scannedCourse;
 
     main.innerHTML = `
+      <div class="card">
+        <h2 class="card-title">
+          <span>Scan New Course Scorecard</span>
+          ${savedKey && !state.editingApiKey ? `
+            <span class="muted">
+              <strong style="color:#166534;">✓ Key Saved</strong> ·
+              <button class="btn btn-sm" id="changeKeyBtn" type="button">Key</button>
+            </span>
+          ` : ''}
+        </h2>
+
+        ${showKeyInput ? `
+          <div style="margin-bottom:10px;">
+            <div class="muted" style="margin-bottom:6px;">
+              Paste your <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Gemini API key</a> once
+              (stored privately on this device only, never uploaded to GitHub):
+            </div>
+            <div class="key-row">
+              <input id="geminiKeyInput" type="password" placeholder="AIza..." value="${escapeHtml(savedKey)}" autocomplete="off" />
+              <button class="btn btn-sm btn-primary" id="saveKeyBtn" type="button">Save Key</button>
+              ${savedKey ? `<button class="btn btn-sm btn-danger" id="clearKeyBtn" type="button">Clear</button>` : ''}
+            </div>
+          </div>
+        ` : ''}
+
+        <label class="scan-dropzone" id="scanDropzone">
+          <strong style="font-size:14.5px; color:#14532d;">📷 Drop or Tap to Scan Scorecard Photo(s)</strong>
+          <span class="muted">Opens Camera / Photo Library on iPhone · Select 1 photo (full card) or 2 photos (Front 9 + Back 9)</span>
+          <input id="scanPhotoInput" type="file" accept="image/*" multiple style="display:none;" ${state.scanBusy ? 'disabled' : ''} />
+        </label>
+
+        ${state.scanBusy ? `
+          <div class="scan-status loading">Reading scorecard with Gemini (gemini-4-hydrogen)... usually 5–10 seconds.</div>
+        ` : ''}
+
+        ${state.scanError ? `
+          <div class="scan-status error">${escapeHtml(state.scanError)}</div>
+        ` : ''}
+
+        ${sc ? `
+          <div class="scan-preview">
+            <div class="section-label" style="color:#14532d;">Scanned Course Preview — Verify Before Saving</div>
+            <div class="form-grid">
+              <div class="form-field">
+                <label for="scPreviewName">Course Name</label>
+                <input id="scPreviewName" type="text" value="${escapeHtml(sc.name)}" />
+              </div>
+              <div class="form-field">
+                <label for="scPreviewCity">City / State</label>
+                <input id="scPreviewCity" type="text" value="${escapeHtml(sc.city)}" />
+              </div>
+            </div>
+            <div class="round-chips" style="margin-bottom:10px;">
+              ${sc.tees.map(t => `
+                <span class="chip good">
+                  <span class="tee-swatch" style="background:${escapeHtml(t.color)};display:inline-block;margin-right:3px;vertical-align:middle;"></span>${escapeHtml(t.name)} ${t.yards ? t.yards + 'y' : ''} (${t.rating}/${t.slope})
+                </span>
+              `).join('')}
+            </div>
+            <div class="sc-scroll">
+              <table class="rank-table" style="min-width:520px; font-size:11.5px;">
+                <thead>
+                  <tr>
+                    <th>Holes</th>
+                    ${sc.holes.slice(0, 9).map(h => `<th>${h.hole}</th>`).join('')}
+                    <th>Out</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Par</strong></td>
+                    ${sc.holes.slice(0, 9).map(h => `<td>${h.par}</td>`).join('')}
+                    <td><strong>${sc.holes.slice(0, 9).reduce((a, b) => a + b.par, 0)}</strong></td>
+                  </tr>
+                  <tr>
+                    <td class="muted">HCP</td>
+                    ${sc.holes.slice(0, 9).map(h => `<td class="muted">${h.hcp}</td>`).join('')}
+                    <td>—</td>
+                  </tr>
+                </tbody>
+              </table>
+              <table class="rank-table" style="min-width:520px; font-size:11.5px; margin-top:6px;">
+                <thead>
+                  <tr>
+                    <th>Holes</th>
+                    ${sc.holes.slice(9).map(h => `<th>${h.hole}</th>`).join('')}
+                    <th>In (Tot)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Par</strong></td>
+                    ${sc.holes.slice(9).map(h => `<td>${h.par}</td>`).join('')}
+                    <td><strong>${sc.holes.slice(9).reduce((a, b) => a + b.par, 0)} (${sc.holes.reduce((a, b) => a + b.par, 0)})</strong></td>
+                  </tr>
+                  <tr>
+                    <td class="muted">HCP</td>
+                    ${sc.holes.slice(9).map(h => `<td class="muted">${h.hcp}</td>`).join('')}
+                    <td>—</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap;">
+              <button class="btn btn-primary" id="savePlayScannedBtn" type="button">Save &amp; Play Course</button>
+              <button class="btn" id="saveScannedBtn" type="button">Save to Library</button>
+              <button class="btn btn-danger" id="discardScannedBtn" type="button">Discard</button>
+            </div>
+          </div>
+        ` : ''}
+      </div>
+
       <div class="card">
         <h2 class="card-title">
           <span>Your Golf Courses (${courses.length})</span>
@@ -1509,6 +1897,87 @@
         </details>
       </div>
     `;
+
+    const changeKeyBtn = document.getElementById('changeKeyBtn');
+    if (changeKeyBtn) {
+      changeKeyBtn.onclick = () => { state.editingApiKey = !state.editingApiKey; render(); };
+    }
+    const saveKeyBtn = document.getElementById('saveKeyBtn');
+    if (saveKeyBtn) {
+      saveKeyBtn.onclick = () => {
+        const val = document.getElementById('geminiKeyInput').value.trim();
+        setApiKey(val);
+        state.editingApiKey = false;
+        state.scanError = '';
+        showToast(val ? 'Gemini API key saved on this device' : 'API key cleared');
+        render();
+      };
+    }
+    const clearKeyBtn = document.getElementById('clearKeyBtn');
+    if (clearKeyBtn) {
+      clearKeyBtn.onclick = () => {
+        setApiKey('');
+        state.editingApiKey = true;
+        showToast('API key removed');
+        render();
+      };
+    }
+
+    const scanInput = document.getElementById('scanPhotoInput');
+    if (scanInput) {
+      scanInput.onchange = ev => {
+        if (ev.target.files && ev.target.files.length) scanScorecardImages(ev.target.files);
+      };
+    }
+
+    const dropzone = document.getElementById('scanDropzone');
+    if (dropzone) {
+      dropzone.ondragover = ev => { ev.preventDefault(); dropzone.classList.add('dragover'); };
+      dropzone.ondragleave = () => dropzone.classList.remove('dragover');
+      dropzone.ondrop = ev => {
+        ev.preventDefault();
+        dropzone.classList.remove('dragover');
+        if (ev.dataTransfer?.files?.length) scanScorecardImages(ev.dataTransfer.files);
+      };
+    }
+
+    const commitScanned = playNow => {
+      if (!state.scannedCourse) return;
+      const nameInput = document.getElementById('scPreviewName');
+      const cityInput = document.getElementById('scPreviewCity');
+      const updated = { ...state.scannedCourse };
+      if (nameInput && nameInput.value.trim()) {
+        updated.name = nameInput.value.trim();
+        updated.id = updated.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || updated.id;
+      }
+      if (cityInput) updated.city = cityInput.value.trim();
+
+      const idx = state.customCourses.findIndex(x => x.id === updated.id);
+      if (idx >= 0) state.customCourses[idx] = updated;
+      else state.customCourses.push(updated);
+      saveCustomCourses();
+
+      state.scannedCourse = null;
+      if (playNow) {
+        state.activeRound = createBlankRound(updated.id);
+        state.hcpCourseId = updated.id;
+        saveActiveRound();
+        state.tab = 'scorecard';
+        showToast(`Saved & opened ${updated.name}!`);
+      } else {
+        showToast(`Saved ${updated.name} to library!`);
+      }
+      render();
+    };
+
+    const savePlayBtn = document.getElementById('savePlayScannedBtn');
+    if (savePlayBtn) savePlayBtn.onclick = () => commitScanned(true);
+    const saveScBtn = document.getElementById('saveScannedBtn');
+    if (saveScBtn) saveScBtn.onclick = () => commitScanned(false);
+    const discardScBtn = document.getElementById('discardScannedBtn');
+    if (discardScBtn) {
+      discardScBtn.onclick = () => { state.scannedCourse = null; state.scanError = ''; render(); };
+    }
 
     main.querySelectorAll('[data-play-course]').forEach(btn => {
       btn.onclick = () => {
