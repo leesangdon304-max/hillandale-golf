@@ -1,14 +1,14 @@
 (() => {
   'use strict';
 
-  const STORAGE_ROUNDS = 'hillandale_rounds_v2';
-  const STORAGE_ACTIVE = 'hillandale_active_round_v2';
-  const LEGACY_ROUNDS = 'hillandale_rounds_v1';
+  const STORAGE_ROUNDS = 'golf_rounds_v3';
+  const STORAGE_ACTIVE = 'golf_active_round_v3';
+  const STORAGE_CUSTOM_COURSES = 'golf_custom_courses_v1';
+  const LEGACY_ROUNDS_KEYS = ['hillandale_rounds_v2', 'hillandale_rounds_v1'];
+  const LEGACY_ACTIVE_KEY = 'hillandale_active_round_v2';
 
-  const COURSE = window.HILLANDALE_COURSE;
-  const TEES = window.HILLANDALE_TEES;
-  const TEE_ORDER = ['Blue', 'White', 'Gold', 'Red'];
-  const SEED_ROUNDS = window.HILLANDALE_SEED_ROUNDS;
+  const BUILT_IN_COURSES = window.BUILT_IN_COURSES;
+  const SEED_ROUNDS = window.SEED_ROUNDS;
 
   const SCORE_OPTS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
   const TEE_SHOT_OPTS = ['Fairway', 'Left', 'Right', 'Up', 'Down'];
@@ -19,27 +19,100 @@
   const PENALTY_OPTS = [1, 2, 3];
 
   const state = {
-    tab: 'scorecard', // 'scorecard' | 'rounds' | 'stats' | 'export'
-    nineView: 'both', // 'both' | 'front' | 'back'
-    rankSort: 'best', // 'best' | 'worst' | 'hole'
-    rounds: loadRounds(),
-    activeRound: loadActiveRound(),
+    tab: 'scorecard',       // 'scorecard' | 'rounds' | 'stats' | 'courses' | 'export'
+    nineView: 'both',       // 'both' | 'front' | 'back'
+    rankSort: 'best',       // 'best' | 'worst' | 'hole'
+    roundsFilter: 'all',    // 'all' | courseId
+    statsFilter: 'all',     // 'all' | courseId
+    hcpCourseId: 'hillandale',
+    rankCourseId: 'hillandale',
+    customCourses: loadCustomCourses(),
+    rounds: [],
+    activeRound: null,
   };
 
+  state.rounds = loadRounds();
+  state.activeRound = loadActiveRound();
   if (!state.activeRound) {
-    state.activeRound = createBlankRound('White');
+    state.activeRound = createBlankRound('hillandale');
     saveActiveRound();
   }
+  state.hcpCourseId = state.activeRound.courseId;
 
-  // ---------- Storage ----------
+  // ---------- Course Helpers ----------
+  function allCourses() {
+    const map = new Map();
+    for (const c of BUILT_IN_COURSES) map.set(c.id, c);
+    for (const c of state.customCourses) map.set(c.id, c);
+    return [...map.values()];
+  }
+
+  function getCourse(courseId) {
+    const courses = allCourses();
+    return courses.find(c => c.id === courseId) || BUILT_IN_COURSES[0];
+  }
+
+  function getTeeObj(course, teeName) {
+    return course.tees.find(t => t.name === teeName)
+      || course.tees.find(t => t.name === course.defaultTee)
+      || course.tees[0];
+  }
+
+  function getHolePar(holeObj, teeObj) {
+    return (teeObj && teeObj.isLadies && holeObj.parLadies) ? holeObj.parLadies : holeObj.par;
+  }
+
+  function courseParTotals(course, isLadies = false) {
+    const key = isLadies ? 'parLadies' : 'par';
+    const out = course.holes.slice(0, 9).reduce((a, h) => a + (h[key] || h.par), 0);
+    const inn = course.holes.slice(9).reduce((a, h) => a + (h[key] || h.par), 0);
+    return { out, in: inn, total: out + inn };
+  }
+
+  // ---------- Storage & Migration ----------
+  function loadCustomCourses() {
+    try {
+      const raw = localStorage.getItem(STORAGE_CUSTOM_COURSES);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  function saveCustomCourses() {
+    localStorage.setItem(STORAGE_CUSTOM_COURSES, JSON.stringify(state.customCourses));
+  }
+
+  function normalizeRound(r) {
+    const cid = r.courseId || 'hillandale';
+    const course = getCourse(cid);
+    const teeObj = getTeeObj(course, r.tee);
+    return {
+      id: r.id,
+      courseId: course.id,
+      date: r.date || todayIso(),
+      tee: teeObj.name,
+      holes: r.holes || {},
+    };
+  }
+
   function loadRounds() {
     try {
-      const raw = localStorage.getItem(STORAGE_ROUNDS) || localStorage.getItem(LEGACY_ROUNDS);
+      let raw = localStorage.getItem(STORAGE_ROUNDS);
+      if (!raw) {
+        for (const k of LEGACY_ROUNDS_KEYS) {
+          const leg = localStorage.getItem(k);
+          if (leg) { raw = leg; break; }
+        }
+      }
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed) && parsed.length) {
-          localStorage.setItem(STORAGE_ROUNDS, JSON.stringify(parsed));
-          return parsed;
+          const normalized = parsed.map(normalizeRound);
+          localStorage.setItem(STORAGE_ROUNDS, JSON.stringify(normalized));
+          return normalized;
         }
       }
     } catch (_) {}
@@ -54,13 +127,10 @@
 
   function loadActiveRound() {
     try {
-      const raw = localStorage.getItem(STORAGE_ACTIVE);
+      const raw = localStorage.getItem(STORAGE_ACTIVE) || localStorage.getItem(LEGACY_ACTIVE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (parsed && parsed.holes) {
-          if (!TEE_ORDER.includes(parsed.tee)) parsed.tee = 'White';
-          return parsed;
-        }
+        if (parsed && parsed.holes) return normalizeRound(parsed);
       }
     } catch (_) {}
     return null;
@@ -74,14 +144,16 @@
     }
   }
 
-  function createBlankRound(tee = 'White') {
+  function createBlankRound(courseId = 'hillandale', teeName = null) {
+    const course = getCourse(courseId);
+    const teeObj = getTeeObj(course, teeName || course.defaultTee);
     const dt = todayIso();
     return {
-      id: `${dt}_${Math.random().toString(36).slice(2, 8)}`,
+      id: `${dt}_${course.id}_${Math.random().toString(36).slice(2, 7)}`,
+      courseId: course.id,
       date: dt,
-      tee: TEE_ORDER.includes(tee) ? tee : 'White',
+      tee: teeObj.name,
       holes: {},
-      isSaved: false,
     };
   }
 
@@ -116,6 +188,18 @@
     if (rounded === 0) return 'E';
     const str = decimals > 0 ? Math.abs(n).toFixed(decimals) : String(Math.abs(rounded));
     return rounded > 0 ? `+${str}` : `-${str}`;
+  }
+
+  function fmtHandicap(val, decimals = 1) {
+    if (val === null || val === undefined || Number.isNaN(val)) return '—';
+    if (val < 0) return `+${Math.abs(val).toFixed(decimals)}`;
+    return val.toFixed(decimals);
+  }
+
+  function teeCssKey(name) {
+    const low = String(name || '').toLowerCase();
+    if (['black', 'blue', 'white', 'gold', 'green', 'red'].includes(low)) return low;
+    return 'white';
   }
 
   function scoreToneClass(score, par) {
@@ -158,12 +242,9 @@
     return val >= 2 ? 'tone-bad' : 'tone-warn';
   }
 
-  function getParForTee(holeObj, tee) {
-    return tee === 'Red' ? holeObj.parLadies : holeObj.par;
-  }
-
   function roundSummary(round) {
-    const tee = TEE_ORDER.includes(round.tee) ? round.tee : 'White';
+    const course = getCourse(round.courseId);
+    const teeObj = getTeeObj(course, round.tee);
     let holes = 0, score = 0, par = 0;
     let f9Score = 0, f9Holes = 0, f9Par = 0;
     let b9Score = 0, b9Holes = 0, b9Par = 0;
@@ -174,10 +255,10 @@
     let puttSum = 0, puttHoles = 0;
     let penSum = 0;
 
-    for (const c of COURSE) {
+    for (const c of course.holes) {
       const e = round.holes?.[String(c.hole)];
       if (!e) continue;
-      const holePar = getParForTee(c, tee);
+      const holePar = getHolePar(c, teeObj);
       if (typeof e.score === 'number') {
         holes += 1;
         score += e.score;
@@ -185,36 +266,21 @@
         if (c.hole <= 9) { f9Holes += 1; f9Score += e.score; f9Par += holePar; }
         else { b9Holes += 1; b9Score += e.score; b9Par += holePar; }
       }
-      if (e.teeShot) {
-        fwyTot += 1;
-        if (e.teeShot === 'Fairway') fwyHit += 1;
-      }
-      if (e.secondShot) {
-        secTot += 1;
-        if (e.secondShot === 'A' || e.secondShot === 'B') abCount += 1;
-      }
-      if (typeof e.sand === 'number') {
-        sandSum += e.sand;
-        sandHoles += 1;
-      }
-      if (e.approach) {
-        appTot += 1;
-        if (e.approach === 'Up & Down') udHit += 1;
-      }
-      if (typeof e.putt === 'number') {
-        puttSum += e.putt;
-        puttHoles += 1;
-      }
-      if (typeof e.penalty === 'number') {
-        penSum += e.penalty;
-      }
+      if (e.teeShot) { fwyTot += 1; if (e.teeShot === 'Fairway') fwyHit += 1; }
+      if (e.secondShot) { secTot += 1; if (e.secondShot === 'A' || e.secondShot === 'B') abCount += 1; }
+      if (typeof e.sand === 'number') { sandSum += e.sand; sandHoles += 1; }
+      if (e.approach) { appTot += 1; if (e.approach === 'Up & Down') udHit += 1; }
+      if (typeof e.putt === 'number') { puttSum += e.putt; puttHoles += 1; }
+      if (typeof e.penalty === 'number') { penSum += e.penalty; }
     }
 
-    const teeInfo = TEES[tee] || TEES.White;
-    const diff = holes === 18 ? ((score - teeInfo.rating) * 113) / teeInfo.slope : null;
+    const diff = (holes === 18 && teeObj.rating && teeObj.slope)
+      ? ((score - teeObj.rating) * 113) / teeObj.slope
+      : null;
 
     return {
-      tee, holes, score, par, toPar: score - par,
+      course, teeObj, tee: teeObj.name,
+      holes, score, par, toPar: score - par,
       f9Score, f9Holes, f9Par,
       b9Score, b9Holes, b9Par,
       fwyHit, fwyTot,
@@ -237,7 +303,6 @@
 
   // ---------- Render Shell ----------
   function render() {
-    // Preserve horizontal scroll offsets on scorecard tables
     const scrolls = {};
     document.querySelectorAll('.sc-scroll[data-scroll-id]').forEach(el => {
       scrolls[el.dataset.scrollId] = el.scrollLeft;
@@ -252,6 +317,7 @@
     if (state.tab === 'scorecard') renderScorecardTab(main);
     else if (state.tab === 'rounds') renderRoundsTab(main);
     else if (state.tab === 'stats') renderStatsTab(main);
+    else if (state.tab === 'courses') renderCoursesTab(main);
     else if (state.tab === 'export') renderExportTab(main);
 
     document.querySelectorAll('.sc-scroll[data-scroll-id]').forEach(el => {
@@ -262,23 +328,29 @@
   }
 
   function renderTopbar() {
+    const title = document.getElementById('topbarTitle');
     const sub = document.getElementById('topbarSub');
     const right = document.getElementById('topbarRight');
     const s = roundSummary(state.activeRound);
-    sub.textContent = `Durham, NC · ${state.rounds.length} Saved Rounds`;
+    const parTots = courseParTotals(s.course, false);
+
+    title.textContent = s.course.name;
+    sub.textContent = `${s.course.city || 'Golf Course'} · Par ${parTots.total} · ${state.rounds.length} Rounds`;
     right.innerHTML = s.holes
       ? `<div class="live-pill">${s.score} (${fmtDelta(s.toPar)}) · ${s.holes}/18</div>`
-      : `<div class="live-pill">${state.activeRound.tee} Tees</div>`;
+      : `<div class="live-pill">${escapeHtml(s.tee)} Tees</div>`;
   }
 
   // ---------- SCORECARD TAB ----------
   function renderNineBlock(round, start, end, title, includeTotalCol) {
-    const slice = COURSE.slice(start - 1, end);
-    const tee = round.tee;
+    const course = getCourse(round.courseId);
+    const teeObj = getTeeObj(course, round.tee);
+    const slice = course.holes.slice(start - 1, end);
     const totSum = roundSummary(round);
     const outLabel = start === 1 ? 'OUT' : 'IN';
+    const parMenTots = courseParTotals(course, false);
+    const parLadTots = courseParTotals(course, true);
 
-    // Calculate nine totals for each entry row
     let scoreSum = 0, scoreN = 0, parMenSum = 0, parLadSum = 0;
     let fwyHit = 0, fwyN = 0;
     let abHit = 0, secN = 0;
@@ -289,7 +361,7 @@
 
     for (const c of slice) {
       parMenSum += c.par;
-      parLadSum += c.parLadies;
+      parLadSum += (c.parLadies || c.par);
       const e = round.holes[String(c.hole)] || {};
       if (typeof e.score === 'number') { scoreSum += e.score; scoreN += 1; }
       if (e.teeShot) { fwyN += 1; if (e.teeShot === 'Fairway') fwyHit += 1; }
@@ -318,12 +390,15 @@
 
     const teeShort = { Fairway: 'FWY', Left: 'Left', Right: 'Right', Up: 'Up', Down: 'Down' };
     const appShort = { 'Up & Down': 'U&D', Not: 'Not' };
+    const nineYds = slice.reduce((a, c) => a + (c.yards?.[teeObj.name] || 0), 0);
+    const hasYards = slice.some(c => c.yards?.[teeObj.name]);
+    const showLadiesPar = Boolean(teeObj.isLadies);
 
     return `
       <div class="scorecard-card">
         <div class="scorecard-banner">
-          <span>${title}</span>
-          <small>${tee} Tees (${TEES[tee].rating}/${TEES[tee].slope}) · Swipe sideways on phone</small>
+          <span>${escapeHtml(course.name)} · ${title}</span>
+          <small>${escapeHtml(teeObj.name)} Tees (${teeObj.rating}/${teeObj.slope})</small>
         </div>
         <div class="sc-scroll" data-scroll-id="nine-${start}">
           <table class="sc-table">
@@ -336,22 +411,16 @@
               </tr>
             </thead>
             <tbody>
-              ${(() => {
-                const nineYds = slice.reduce((a, c) => a + c.yards[tee], 0);
-                const tInfo = TEES[tee];
-                return `
-                  <tr class="row-tee row-tee-${tee.toLowerCase()} selected-tee">
-                    <td class="col-label">${tee} <span style="font-weight:500;font-size:10.5px;">${tInfo.rating}/${tInfo.slope}</span></td>
-                    ${slice.map(c => `<td>${c.yards[tee]}</td>`).join('')}
-                    <td class="col-tot">${nineYds}</td>
-                    ${includeTotalCol ? `<td class="col-tot">${tInfo.yards}</td>` : ''}
-                  </tr>
-                `;
-              })()}
+              <tr class="row-tee row-tee-${teeCssKey(teeObj.name)} selected-tee">
+                <td class="col-label">${escapeHtml(teeObj.name)} <span style="font-weight:500;font-size:10.5px;">${teeObj.rating}/${teeObj.slope}</span></td>
+                ${slice.map(c => `<td>${c.yards?.[teeObj.name] || '—'}</td>`).join('')}
+                <td class="col-tot">${hasYards ? nineYds : '—'}</td>
+                ${includeTotalCol ? `<td class="col-tot">${teeObj.yards || '—'}</td>` : ''}
+              </tr>
 
               <tr class="row-hcp">
                 <td class="col-label">Handicap</td>
-                ${slice.map(c => `<td>${c.hcp}</td>`).join('')}
+                ${slice.map(c => `<td>${c.hcp || '—'}</td>`).join('')}
                 <td class="col-tot">—</td>
                 ${includeTotalCol ? `<td class="col-tot">—</td>` : ''}
               </tr>
@@ -360,27 +429,26 @@
                 <td class="col-label">Par (Men's)</td>
                 ${slice.map(c => `<td>${c.par}</td>`).join('')}
                 <td class="col-tot">${parMenSum}</td>
-                ${includeTotalCol ? `<td class="col-tot">71</td>` : ''}
+                ${includeTotalCol ? `<td class="col-tot">${parMenTots.total}</td>` : ''}
               </tr>
 
-              ${tee === 'Red' ? `
+              ${showLadiesPar ? `
                 <tr class="row-par-l">
                   <td class="col-label">Par (Ladies')</td>
-                  ${slice.map(c => `<td>${c.parLadies}</td>`).join('')}
+                  ${slice.map(c => `<td>${c.parLadies || c.par}</td>`).join('')}
                   <td class="col-tot">${parLadSum}</td>
-                  ${includeTotalCol ? `<td class="col-tot">72</td>` : ''}
+                  ${includeTotalCol ? `<td class="col-tot">${parLadTots.total}</td>` : ''}
                 </tr>
               ` : ''}
 
-              <!-- 7 Player Entry Rows -->
               <tr class="row-entry row-entry-first">
                 <td class="col-label">Score (1–10)</td>
                 ${slice.map(c => {
                   const e = round.holes[String(c.hole)] || {};
-                  return selectCell(c.hole, 'score', SCORE_OPTS, e.score, scoreToneClass(e.score, getParForTee(c, tee)));
+                  return selectCell(c.hole, 'score', SCORE_OPTS, e.score, scoreToneClass(e.score, getHolePar(c, teeObj)));
                 }).join('')}
                 <td class="col-tot">${scoreN ? scoreSum : '—'}</td>
-                ${includeTotalCol ? `<td class="col-tot">${totSum.holes ? `${totSum.score}` : '—'}</td>` : ''}
+                ${includeTotalCol ? `<td class="col-tot">${totSum.holes ? totSum.score : '—'}</td>` : ''}
               </tr>
 
               <tr class="row-entry">
@@ -451,17 +519,24 @@
 
   function renderScorecardTab(main) {
     const round = state.activeRound;
+    const course = getCourse(round.courseId);
     const s = roundSummary(round);
     const isExisting = state.rounds.some(r => r.id === round.id);
+    const courses = allCourses();
 
     main.innerHTML = `
       <div class="sc-toolbar">
         <div class="sc-toolbar-group">
+          <select class="course-select" id="scorecardCourseSelect" aria-label="Select golf course">
+            ${courses.map(c => `
+              <option value="${escapeHtml(c.id)}" ${c.id === course.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>
+            `).join('')}
+          </select>
           <input class="date-input" id="roundDateInput" type="date" value="${escapeHtml(round.date)}" aria-label="Round date" />
           <div class="tee-pills" role="group" aria-label="Select tee box">
-            ${TEE_ORDER.map(t => `
-              <button class="tee-btn ${round.tee === t ? 'active' : ''}" data-select-tee="${t}" type="button">
-                <span class="tee-swatch ${t.toLowerCase()}"></span>${t}
+            ${course.tees.map(t => `
+              <button class="tee-btn ${round.tee === t.name ? 'active' : ''}" data-select-tee="${escapeHtml(t.name)}" type="button">
+                <span class="tee-swatch" style="background:${escapeHtml(t.color || '#94a3b8')};"></span>${escapeHtml(t.name)}
               </button>
             `).join('')}
           </div>
@@ -481,11 +556,11 @@
       </div>
 
       ${(state.nineView === 'both' || state.nineView === 'front')
-        ? renderNineBlock(round, 1, 9, 'Front Nine (Holes 1–9)', false)
+        ? renderNineBlock(round, 1, 9, 'Front Nine', false)
         : ''}
 
       ${(state.nineView === 'both' || state.nineView === 'back')
-        ? renderNineBlock(round, 10, 18, 'Back Nine (Holes 10–18)', true)
+        ? renderNineBlock(round, 10, 18, 'Back Nine', true)
         : ''}
 
       <div class="card">
@@ -514,7 +589,24 @@
       </div>
     `;
 
-    // Wire toolbar events
+    document.getElementById('scorecardCourseSelect').onchange = ev => {
+      const nextId = ev.target.value;
+      if (nextId === round.courseId) return;
+      const cur = roundSummary(round);
+      const alreadySaved = state.rounds.some(r => r.id === round.id);
+      if (cur.holes > 0 && !alreadySaved) {
+        if (!confirm('Switch course and start a fresh blank scorecard? Unsaved entries will be cleared.')) {
+          ev.target.value = round.courseId;
+          return;
+        }
+      }
+      state.activeRound = createBlankRound(nextId);
+      state.hcpCourseId = nextId;
+      saveActiveRound();
+      showToast(`Switched to ${getCourse(nextId).name}`);
+      render();
+    };
+
     document.getElementById('roundDateInput').onchange = ev => {
       round.date = ev.target.value || todayIso();
       saveActiveRound();
@@ -536,7 +628,6 @@
       };
     });
 
-    // Wire dropdown entry cells
     main.querySelectorAll('.cell-select').forEach(sel => {
       sel.onchange = () => {
         const holeKey = String(sel.dataset.hole);
@@ -566,6 +657,7 @@
       }
       const copy = JSON.parse(JSON.stringify({
         id: round.id,
+        courseId: round.courseId,
         date: round.date,
         tee: round.tee,
         holes: round.holes,
@@ -576,82 +668,93 @@
 
       state.rounds.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
       saveRounds();
-      round.isSaved = true;
       saveActiveRound();
-      showToast(`Saved ${fmtDate(copy.date)} — ${cur.score} (${fmtDelta(cur.toPar)})`);
+      showToast(`Saved ${course.name} — ${cur.score} (${fmtDelta(cur.toPar)})`);
       render();
     };
 
     document.getElementById('newRoundBtn').onclick = () => {
       const cur = roundSummary(round);
-      const isAlreadySaved = state.rounds.some(r => r.id === round.id);
-      if (cur.holes > 0 && !isAlreadySaved) {
-        if (!confirm('Start a new blank scorecard? Unsaved entries on the current card will be cleared.')) {
-          return;
-        }
+      const alreadySaved = state.rounds.some(r => r.id === round.id);
+      if (cur.holes > 0 && !alreadySaved) {
+        if (!confirm('Start a new blank scorecard? Unsaved entries will be cleared.')) return;
       }
-      state.activeRound = createBlankRound(round.tee);
+      state.activeRound = createBlankRound(round.courseId, round.tee);
       saveActiveRound();
-      showToast('Started new blank scorecard');
+      showToast(`New blank ${course.name} card`);
       render();
     };
   }
 
   // ---------- ROUNDS TAB ----------
   function renderRoundsTab(main) {
-    const sorted = [...state.rounds].sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
-
-    if (!sorted.length) {
-      main.innerHTML = `<div class="card"><p class="muted">No saved rounds yet. Enter a round on the Scorecard tab!</p></div>`;
-      return;
-    }
+    const courses = allCourses();
+    const filtered = state.rounds.filter(r => state.roundsFilter === 'all' || r.courseId === state.roundsFilter);
+    const sorted = [...filtered].sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
 
     main.innerHTML = `
-      <div style="display:flex; justify-content:space-between; align-items:center; padding: 0 2px;">
-        <strong>${sorted.length} Saved Rounds</strong>
-        <span class="muted">Tap any round to open in Scorecard</span>
+      <div class="sc-toolbar">
+        <div class="sc-toolbar-group">
+          <strong>${sorted.length} Saved Round${sorted.length === 1 ? '' : 's'}</strong>
+        </div>
+        <div class="sc-toolbar-group">
+          <select class="course-select" id="roundsCourseFilter" aria-label="Filter rounds by course">
+            <option value="all" ${state.roundsFilter === 'all' ? 'selected' : ''}>All Courses</option>
+            ${courses.map(c => `
+              <option value="${escapeHtml(c.id)}" ${state.roundsFilter === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>
+            `).join('')}
+          </select>
+        </div>
       </div>
-      <div class="round-list">
-        ${sorted.map(r => {
-          const s = roundSummary(r);
-          const chips = [];
-          if (s.f9Holes && s.b9Holes) chips.push(`Out ${s.f9Score} / In ${s.b9Score}`);
-          else chips.push(`${s.holes} holes`);
-          if (s.fwyTot) chips.push(`FWY ${s.fwyHit}/${s.fwyTot}`);
-          if (s.secTot) chips.push(`2nd A/B ${s.abCount}/${s.secTot}`);
-          if (s.appTot) chips.push(`U&D ${s.udHit}/${s.appTot}`);
-          if (s.puttHoles) chips.push(`${s.puttSum} putts`);
-          if (s.sandSum) chips.push(`Sand ${s.sandSum}`);
-          if (s.penSum) chips.push(`Pen ${s.penSum}`);
 
-          return `
-            <div class="round-item" data-load-round="${escapeHtml(r.id)}">
-              <div>
-                <div class="round-date">${fmtDate(r.date)}</div>
-                <div class="round-meta">${escapeHtml(s.tee)} Tees${s.diff !== null ? ` · Diff ${s.diff.toFixed(1)}` : ''}</div>
-                <div class="round-chips">
-                  ${chips.map((c, i) => `<span class="chip ${i > 0 ? 'good' : ''}">${c}</span>`).join('')}
+      ${!sorted.length ? `<div class="card"><p class="muted">No rounds saved for this selection yet.</p></div>` : `
+        <div class="round-list">
+          ${sorted.map(r => {
+            const s = roundSummary(r);
+            const chips = [];
+            if (s.f9Holes && s.b9Holes) chips.push(`Out ${s.f9Score} / In ${s.b9Score}`);
+            else chips.push(`${s.holes} holes`);
+            if (s.fwyTot) chips.push(`FWY ${s.fwyHit}/${s.fwyTot}`);
+            if (s.secTot) chips.push(`2nd A/B ${s.abCount}/${s.secTot}`);
+            if (s.appTot) chips.push(`U&D ${s.udHit}/${s.appTot}`);
+            if (s.puttHoles) chips.push(`${s.puttSum} putts`);
+            if (s.sandSum) chips.push(`Sand ${s.sandSum}`);
+            if (s.penSum) chips.push(`Pen ${s.penSum}`);
+
+            return `
+              <div class="round-item" data-load-round="${escapeHtml(r.id)}">
+                <div>
+                  <div class="round-date">${fmtDate(r.date)}</div>
+                  <div class="round-meta"><strong>${escapeHtml(s.course.name)}</strong> · ${escapeHtml(s.tee)} Tees${s.diff !== null ? ` · Diff ${s.diff.toFixed(1)}` : ''}</div>
+                  <div class="round-chips">
+                    ${chips.map((c, i) => `<span class="chip ${i > 0 ? 'good' : ''}">${c}</span>`).join('')}
+                  </div>
+                  <div style="margin-top:8px; display:flex; gap:6px;">
+                    <button class="btn btn-sm" data-open-id="${escapeHtml(r.id)}" type="button">Open / Edit</button>
+                    <button class="btn btn-sm btn-danger" data-del-id="${escapeHtml(r.id)}" type="button">Delete</button>
+                  </div>
                 </div>
-                <div style="margin-top:8px; display:flex; gap:6px;">
-                  <button class="btn btn-sm" data-open-id="${escapeHtml(r.id)}" type="button">Open / Edit</button>
-                  <button class="btn btn-sm btn-danger" data-del-id="${escapeHtml(r.id)}" type="button">Delete</button>
+                <div>
+                  <div class="round-score">${s.score}</div>
+                  <div class="round-topar">${fmtDelta(s.toPar)}</div>
                 </div>
               </div>
-              <div>
-                <div class="round-score">${s.score}</div>
-                <div class="round-topar">${fmtDelta(s.toPar)}</div>
-              </div>
-            </div>
-          `;
-        }).join('')}
-      </div>
+            `;
+          }).join('')}
+        </div>
+      `}
     `;
+
+    document.getElementById('roundsCourseFilter').onchange = ev => {
+      state.roundsFilter = ev.target.value;
+      render();
+    };
 
     const openRound = id => {
       const found = state.rounds.find(x => x.id === id);
       if (!found) return;
       state.activeRound = JSON.parse(JSON.stringify(found));
-      state.activeRound.isSaved = true;
+      state.hcpCourseId = found.courseId;
       saveActiveRound();
       state.tab = 'scorecard';
       showToast(`Loaded ${fmtDate(found.date)} into Scorecard`);
@@ -659,10 +762,7 @@
     };
 
     main.querySelectorAll('[data-open-id]').forEach(btn => {
-      btn.onclick = ev => {
-        ev.stopPropagation();
-        openRound(btn.dataset.openId);
-      };
+      btn.onclick = ev => { ev.stopPropagation(); openRound(btn.dataset.openId); };
     });
 
     main.querySelectorAll('[data-load-round]').forEach(card => {
@@ -675,7 +775,7 @@
         const found = state.rounds.find(x => x.id === btn.dataset.delId);
         if (!found) return;
         const s = roundSummary(found);
-        if (!confirm(`Delete ${fmtDate(found.date)} (${s.score})?`)) return;
+        if (!confirm(`Delete ${s.course.name} — ${fmtDate(found.date)} (${s.score})?`)) return;
         state.rounds = state.rounds.filter(x => x.id !== found.id);
         saveRounds();
         showToast('Round deleted');
@@ -684,9 +784,10 @@
     });
   }
 
-  function calculateWhsHandicap(r18) {
-    // Official World Handicap System (WHS) table over most recent 20 18-hole rounds
-    const recent = r18.slice(-20).map((r, idx) => ({
+  // ---------- WHS HANDICAP & STATS TAB ----------
+  function calculateWhsHandicap(all18Rounds, targetCourse) {
+    const valid = all18Rounds.filter(r => r.diff !== null);
+    const recent = valid.slice(-20).map((r, idx) => ({
       ...r,
       idx,
       roundedDiff: Math.round(r.diff * 10) / 10,
@@ -696,17 +797,12 @@
     const n = recent.length;
     if (n < 3) {
       return {
-        index: null,
-        countUsed: 0,
-        adjustment: 0,
-        recent,
-        courseHandicaps: null,
+        index: null, countUsed: 0, adjustment: 0, recent, courseHandicaps: null,
         ruleText: `Need ${3 - n} more 18-hole round(s) for WHS Index`,
       };
     }
 
-    let countUsed = 8;
-    let adjustment = 0;
+    let countUsed = 8, adjustment = 0;
     if (n === 3) { countUsed = 1; adjustment = -2.0; }
     else if (n === 4) { countUsed = 1; adjustment = -1.0; }
     else if (n === 5) { countUsed = 1; adjustment = 0; }
@@ -724,34 +820,52 @@
     recent.forEach(r => { r.counting = usedIds.has(r.idx); });
 
     const avgDiff = used.reduce((a, b) => a + b.roundedDiff, 0) / countUsed;
-    const rawIndex = Math.min(54.0, avgDiff + adjustment);
-    const index = Math.round(rawIndex * 10) / 10;
+    const index = Math.round(Math.min(54.0, avgDiff + adjustment) * 10) / 10;
 
-    // WHS Course Handicap = round(Index * (Slope / 113) + (Rating - Par))
-    const courseHandicaps = {};
-    for (const tName of TEE_ORDER) {
-      const t = TEES[tName];
-      const par = tName === 'Red' ? 72 : 71;
-      courseHandicaps[tName] = Math.round(index * (t.slope / 113) + (t.rating - par));
-    }
+    const courseHandicaps = targetCourse.tees.map(t => {
+      const par = courseParTotals(targetCourse, Boolean(t.isLadies)).total;
+      const ch = Math.round(index * (t.slope / 113) + (t.rating - par));
+      return { ...t, par, ch };
+    });
 
     const adjText = adjustment !== 0 ? ` (${adjustment.toFixed(1)} adj)` : '';
-    const ruleText = `Lowest ${countUsed} of ${n} recent rounds${adjText} · WHS`;
+    const ruleText = `Lowest ${countUsed} of ${n} recent rounds across all courses${adjText} · WHS`;
 
     return { index, countUsed, adjustment, recent, courseHandicaps, ruleText };
   }
 
-  function fmtHandicap(val, decimals = 1) {
-    if (val === null || val === undefined || Number.isNaN(val)) return '—';
-    if (val < 0) return `+${Math.abs(val).toFixed(decimals)}`;
-    return val.toFixed(decimals);
-  }
+  function computeStatsForFilter(filterCourseId) {
+    const chronologicalAll = [...state.rounds].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
 
-  // ---------- STATS TAB ----------
-  function computeAllStats() {
+    // All-courses 18h rounds for unified WHS Index + per-course comparison
+    const all18 = [];
+    const byCourse = {};
+    for (const r of chronologicalAll) {
+      const s = roundSummary(r);
+      if (s.holes === 18) {
+        all18.push({
+          id: r.id, date: r.date, courseId: s.course.id, courseName: s.course.name,
+          tee: s.tee, score: s.score, par: s.par, toPar: s.toPar, diff: s.diff,
+        });
+      }
+      if (!byCourse[s.course.id]) {
+        byCourse[s.course.id] = { course: s.course, rounds: 0, scores18: [], toPars18: [], diffs: [] };
+      }
+      byCourse[s.course.id].rounds += 1;
+      if (s.holes === 18) {
+        byCourse[s.course.id].scores18.push(s.score);
+        byCourse[s.course.id].toPars18.push(s.toPar);
+        if (s.diff !== null) byCourse[s.course.id].diffs.push(s.diff);
+      }
+    }
+
+    const filteredRounds = filterCourseId === 'all'
+      ? chronologicalAll
+      : chronologicalAll.filter(r => r.courseId === filterCourseId);
+
     const r18 = [];
-    let f9Sum = 0, f9N = 0, b9Sum = 0, b9N = 0;
-
+    let f9ToParSum = 0, f9ScoreSum = 0, f9N = 0;
+    let b9ToParSum = 0, b9ScoreSum = 0, b9N = 0;
     const parBuckets = { 3: [], 4: [], 5: [] };
     const dist = { birdie: 0, par: 0, bogey: 0, double: 0, total: 0 };
 
@@ -762,41 +876,29 @@
     const putt = { all: [], byCount: { 1: [], 2: [], 3: [] } };
     const penalty = { hits: [], sum: 0 };
 
-    const holeMap = {};
-    for (const c of COURSE) {
-      holeMap[c.hole] = {
-        hole: c.hole, par: c.par, hcp: c.hcp,
-        scores: [], toPars: [], birdie: 0, parC: 0, bogey: 0, dbl: 0,
-      };
-    }
-
-    const chronological = [...state.rounds].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
-    for (const r of chronological) {
+    for (const r of filteredRounds) {
       const s = roundSummary(r);
-      if (s.holes === 18) r18.push({ id: r.id, date: r.date, tee: s.tee, score: s.score, toPar: s.toPar, diff: s.diff });
-      if (s.f9Holes === 9) { f9Sum += s.f9Score; f9N += 1; }
-      if (s.b9Holes === 9) { b9Sum += s.b9Score; b9N += 1; }
+      if (s.holes === 18) {
+        r18.push({
+          id: r.id, date: r.date, courseName: s.course.name,
+          tee: s.tee, score: s.score, par: s.par, toPar: s.toPar, diff: s.diff,
+        });
+      }
+      if (s.f9Holes === 9) { f9ScoreSum += s.f9Score; f9ToParSum += (s.f9Score - s.f9Par); f9N += 1; }
+      if (s.b9Holes === 9) { b9ScoreSum += s.b9Score; b9ToParSum += (s.b9Score - s.b9Par); b9N += 1; }
 
-      for (const c of COURSE) {
+      for (const c of s.course.holes) {
         const e = r.holes?.[String(c.hole)];
         if (!e || typeof e.score !== 'number') continue;
-        const holePar = getParForTee(c, s.tee);
+        const holePar = getHolePar(c, s.teeObj);
         const tp = e.score - holePar;
 
-        parBuckets[c.par].push(tp);
+        if (parBuckets[c.par]) parBuckets[c.par].push(tp);
         dist.total += 1;
         if (tp <= -1) dist.birdie += 1;
         else if (tp === 0) dist.par += 1;
         else if (tp === 1) dist.bogey += 1;
         else dist.double += 1;
-
-        const hm = holeMap[c.hole];
-        hm.scores.push(e.score);
-        hm.toPars.push(tp);
-        if (tp <= -1) hm.birdie += 1;
-        else if (tp === 0) hm.parC += 1;
-        else if (tp === 1) hm.bogey += 1;
-        else hm.dbl += 1;
 
         if (e.teeShot && teeShot[e.teeShot]) teeShot[e.teeShot].push(tp);
         if (e.secondShot && secondShot[e.secondShot]) secondShot[e.secondShot].push(tp);
@@ -810,31 +912,65 @@
       }
     }
 
-    const avg18 = r18.length ? r18.reduce((a, b) => a + b.score, 0) / r18.length : null;
-    const best18 = r18.length ? Math.min(...r18.map(x => x.score)) : null;
-    const whs = calculateWhsHandicap(r18);
-
+    // Hole ranking for selected rank course
+    const rankCourse = getCourse(filterCourseId !== 'all' ? filterCourseId : state.rankCourseId);
+    const holeMap = {};
+    for (const c of rankCourse.holes) {
+      holeMap[c.hole] = {
+        hole: c.hole, par: c.par, hcp: c.hcp,
+        scores: [], toPars: [], birdie: 0, parC: 0, bogey: 0, dbl: 0,
+      };
+    }
+    for (const r of chronologicalAll) {
+      if (r.courseId !== rankCourse.id) continue;
+      const teeObj = getTeeObj(rankCourse, r.tee);
+      for (const c of rankCourse.holes) {
+        const e = r.holes?.[String(c.hole)];
+        if (!e || typeof e.score !== 'number') continue;
+        const tp = e.score - getHolePar(c, teeObj);
+        const hm = holeMap[c.hole];
+        hm.scores.push(e.score);
+        hm.toPars.push(tp);
+        if (tp <= -1) hm.birdie += 1;
+        else if (tp === 0) hm.parC += 1;
+        else if (tp === 1) hm.bogey += 1;
+        else hm.dbl += 1;
+      }
+    }
     const holeStats = Object.values(holeMap).map(h => {
       const n = h.scores.length;
-      const avgScore = n ? h.scores.reduce((a, b) => a + b, 0) / n : null;
-      const avgToPar = n ? h.toPars.reduce((a, b) => a + b, 0) / n : null;
-      return { ...h, n, avgScore, avgToPar };
+      return {
+        ...h, n,
+        avgScore: n ? h.scores.reduce((a, b) => a + b, 0) / n : null,
+        avgToPar: n ? h.toPars.reduce((a, b) => a + b, 0) / n : null,
+      };
     });
 
+    const avg18 = r18.length ? r18.reduce((a, b) => a + b.score, 0) / r18.length : null;
+    const avgToPar18 = r18.length ? r18.reduce((a, b) => a + b.toPar, 0) / r18.length : null;
+    const best18 = r18.length ? Math.min(...r18.map(x => x.score)) : null;
+
+    const hcpCourse = getCourse(filterCourseId !== 'all' ? filterCourseId : state.hcpCourseId);
+    const whs = calculateWhsHandicap(all18, hcpCourse);
+
     return {
-      nRounds: state.rounds.length,
-      r18, avg18, best18, whs,
-      f9Avg: f9N ? f9Sum / f9N : null,
-      b9Avg: b9N ? b9Sum / b9N : null,
+      nFiltered: filteredRounds.length,
+      r18, avg18, avgToPar18, best18,
+      f9Avg: f9N ? f9ScoreSum / f9N : null,
+      f9ToPar: f9N ? f9ToParSum / f9N : null,
+      b9Avg: b9N ? b9ScoreSum / b9N : null,
+      b9ToPar: b9N ? b9ToParSum / b9N : null,
       parBuckets, dist,
       teeShot, secondShot, sand, approach, putt, penalty,
-      holeStats,
+      whs, hcpCourse,
+      rankCourse, holeStats,
+      courseComparison: Object.values(byCourse),
     };
   }
 
   function renderTrendSvg(r18) {
     if (r18.length < 2) {
-      return `<p class="muted">Save at least 2 full rounds to see your trend chart.</p>`;
+      return `<p class="muted">Save at least 2 full 18-hole rounds to see your trend chart.</p>`;
     }
     const W = 680, H = 190, padL = 36, padR = 18, padT = 22, padB = 28;
     const scores = r18.map(r => r.score);
@@ -898,10 +1034,9 @@
         <div class="card">
           <h2 class="card-title">Shot Breakdown &amp; Score Impact</h2>
           <div class="callout">
-            Your 12 imported Hole19 rounds contain scores only. Once you log a round on the
-            <strong>Scorecard</strong> tab using the <strong>Tee Shot</strong>, <strong>2nd Shot (A/B/C/F)</strong>,
-            <strong>Sand</strong>, <strong>Approach (Up &amp; Down)</strong>, <strong>Putt</strong>, and
-            <strong>Penalty</strong> dropdowns, exact strokes-saved impact will appear here automatically!
+            Once you log a round on the <strong>Scorecard</strong> tab with <strong>Tee Shot</strong>,
+            <strong>2nd Shot (A/B/C/F)</strong>, <strong>Sand</strong>, <strong>Approach (Up &amp; Down)</strong>,
+            <strong>Putt</strong>, and <strong>Penalty</strong>, exact strokes-saved impact will appear here automatically.
           </div>
         </div>
       `;
@@ -911,7 +1046,6 @@
     const fwyMiss = [...st.teeShot.Left, ...st.teeShot.Right, ...st.teeShot.Up, ...st.teeShot.Down];
     const udArr = st.approach['Up & Down'];
     const notUdArr = st.approach.Not;
-
     const secColors = { A: '#16a34a', B: '#0284c7', C: '#d97706', F: '#dc2626' };
 
     return `
@@ -983,7 +1117,7 @@
         ${puttTot ? `
           <div class="entry-divider"></div>
           <div class="section-label">Putting (${puttTot} holes)</div>
-          <div class="kpi-grid" style="margin-bottom:8px;">
+          <div class="kpi-grid">
             <div class="kpi-box">
               <div class="kpi-label">Avg Putts / 18 Eq.</div>
               <div class="kpi-val">${((st.putt.all.reduce((a, b) => a + b, 0) / puttTot) * 18).toFixed(1)}</div>
@@ -1018,11 +1152,8 @@
   }
 
   function renderStatsTab(main) {
-    const st = computeAllStats();
-    if (!st.nRounds) {
-      main.innerHTML = `<div class="card"><p class="muted">No rounds saved yet.</p></div>`;
-      return;
-    }
+    const courses = allCourses();
+    const st = computeStatsForFilter(state.statsFilter);
 
     const sortedHoles = [...st.holeStats];
     if (state.rankSort === 'best') {
@@ -1040,30 +1171,35 @@
       { label: 'Double+', count: st.dist.double, color: '#dc2626' },
     ];
 
+    const hasRankData = st.holeStats.some(h => h.n > 0);
+
     main.innerHTML = `
       <div class="card">
         <h2 class="card-title">
           <span>WHS Handicap</span>
-          <span class="muted">${st.whs.ruleText}</span>
+          ${state.statsFilter === 'all' ? `
+            <select class="course-select" id="hcpCourseSelect" style="font-size:12px;padding:4px 8px;" aria-label="Course for Course Handicap">
+              ${courses.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === st.hcpCourse.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
+            </select>
+          ` : `<span class="muted">${escapeHtml(st.hcpCourse.name)}</span>`}
         </h2>
+        <div class="muted" style="margin-bottom:8px;">${st.whs.ruleText}</div>
         ${st.whs.index !== null ? `
           <div class="kpi-grid" style="margin-bottom:10px;">
             <div class="kpi-box" style="background:#dcfce7; border-color:#86efac;">
               <div class="kpi-label" style="color:#14532d;">Handicap Index</div>
               <div class="kpi-val" style="color:#14532d; font-size:26px;">${fmtHandicap(st.whs.index, 1)}</div>
-              <div class="kpi-sub" style="color:#166534;">Based on ${st.whs.countUsed} lowest of ${st.whs.recent.length}</div>
+              <div class="kpi-sub" style="color:#166534;">Lowest ${st.whs.countUsed} of ${st.whs.recent.length}</div>
             </div>
-            ${TEE_ORDER.map(tName => {
-              const ch = st.whs.courseHandicaps[tName];
-              const t = TEES[tName];
-              return `
-                <div class="kpi-box">
-                  <div class="kpi-label"><span class="tee-swatch ${tName.toLowerCase()}" style="display:inline-block;margin-right:4px;vertical-align:middle;"></span>${tName} Course Hcp</div>
-                  <div class="kpi-val">${fmtHandicap(ch, 0)}</div>
-                  <div class="kpi-sub">${t.rating} / ${t.slope}</div>
+            ${st.whs.courseHandicaps.map(t => `
+              <div class="kpi-box">
+                <div class="kpi-label">
+                  <span class="tee-swatch" style="background:${escapeHtml(t.color || '#94a3b8')};display:inline-block;margin-right:4px;vertical-align:middle;"></span>${escapeHtml(t.name)} Hcp
                 </div>
-              `;
-            }).join('')}
+                <div class="kpi-val">${fmtHandicap(t.ch, 0)}</div>
+                <div class="kpi-sub">${t.rating} / ${t.slope} · Par ${t.par}</div>
+              </div>
+            `).join('')}
           </div>
           <details>
             <summary class="muted" style="cursor:pointer; font-weight:700;">
@@ -1073,7 +1209,7 @@
               <thead>
                 <tr>
                   <th>Date</th>
-                  <th>Tee</th>
+                  <th>Course / Tee</th>
                   <th>Score</th>
                   <th>Diff</th>
                   <th>Status</th>
@@ -1083,7 +1219,7 @@
                 ${[...st.whs.recent].reverse().map(r => `
                   <tr style="${r.counting ? 'background:#f0fdf4;' : ''}">
                     <td>${fmtDate(r.date)}</td>
-                    <td>${escapeHtml(r.tee)}</td>
+                    <td>${escapeHtml(r.courseName)} <span class="muted">(${escapeHtml(r.tee)})</span></td>
                     <td><strong>${r.score}</strong></td>
                     <td><strong>${r.roundedDiff.toFixed(1)}</strong></td>
                     <td>${r.counting ? '<span class="delta-good">★ Counting</span>' : '<span class="muted">—</span>'}</td>
@@ -1092,21 +1228,65 @@
               </tbody>
             </table>
           </details>
-        ` : `
-          <div class="callout">${st.whs.ruleText}.</div>
-        `}
+        ` : `<div class="callout">${st.whs.ruleText}.</div>`}
       </div>
+
+      <div class="sc-toolbar">
+        <div class="sc-toolbar-group"><strong>Stats Filter</strong></div>
+        <div class="sc-toolbar-group">
+          <select class="course-select" id="statsCourseFilter" aria-label="Filter stats by course">
+            <option value="all" ${state.statsFilter === 'all' ? 'selected' : ''}>All Courses (${state.rounds.length} rds)</option>
+            ${courses.map(c => {
+              const cnt = state.rounds.filter(r => r.courseId === c.id).length;
+              return `<option value="${escapeHtml(c.id)}" ${state.statsFilter === c.id ? 'selected' : ''}>${escapeHtml(c.name)} (${cnt})</option>`;
+            }).join('')}
+          </select>
+        </div>
+      </div>
+
+      ${state.statsFilter === 'all' && st.courseComparison.length > 1 ? `
+        <div class="card">
+          <h2 class="card-title">By Course Comparison</h2>
+          <table class="rank-table">
+            <thead>
+              <tr>
+                <th>Course</th>
+                <th>Rds</th>
+                <th>Avg Score</th>
+                <th>Avg vs Par</th>
+                <th>Best</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${st.courseComparison.map(cc => {
+                const avgS = cc.scores18.length ? (cc.scores18.reduce((a,b)=>a+b,0)/cc.scores18.length).toFixed(1) : '—';
+                const avgTp = cc.toPars18.length ? fmtDelta(cc.toPars18.reduce((a,b)=>a+b,0)/cc.toPars18.length, 1) : '—';
+                const best = cc.scores18.length ? Math.min(...cc.scores18) : '—';
+                return `
+                  <tr>
+                    <td><strong>${escapeHtml(cc.course.name)}</strong></td>
+                    <td>${cc.rounds}</td>
+                    <td>${avgS}</td>
+                    <td>${avgTp}</td>
+                    <td>${best}</td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      ` : ''}
 
       <div class="card">
         <h2 class="card-title">
           <span>Overview</span>
-          <span class="muted">${st.nRounds} rounds · ${st.dist.total} holes</span>
+          <span class="muted">${st.nFiltered} rounds · ${st.dist.total} holes</span>
         </h2>
         <div class="kpi-grid">
           <div class="kpi-box">
             <div class="kpi-label">18-Hole Avg</div>
             <div class="kpi-val">${st.avg18 ? st.avg18.toFixed(1) : '—'}</div>
-            <div class="kpi-sub">${st.avg18 ? fmtDelta(st.avg18 - 71, 1) + ' vs Par 71' : ''}</div>
+            <div class="kpi-sub">${st.avgToPar18 !== null ? fmtDelta(st.avgToPar18, 1) + ' vs par' : 'No 18h rounds yet'}</div>
           </div>
           <div class="kpi-box">
             <div class="kpi-label">Best Round</div>
@@ -1116,12 +1296,12 @@
           <div class="kpi-box">
             <div class="kpi-label">Front 9 Avg</div>
             <div class="kpi-val">${st.f9Avg ? st.f9Avg.toFixed(1) : '—'}</div>
-            <div class="kpi-sub">${st.f9Avg ? fmtDelta(st.f9Avg - 35, 2) + ' vs Par 35' : ''}</div>
+            <div class="kpi-sub">${st.f9ToPar !== null ? fmtDelta(st.f9ToPar, 2) + ' vs par' : ''}</div>
           </div>
           <div class="kpi-box">
             <div class="kpi-label">Back 9 Avg</div>
             <div class="kpi-val">${st.b9Avg ? st.b9Avg.toFixed(1) : '—'}</div>
-            <div class="kpi-sub">${st.b9Avg ? fmtDelta(st.b9Avg - 36, 2) + ' vs Par 36' : ''}</div>
+            <div class="kpi-sub">${st.b9ToPar !== null ? fmtDelta(st.b9ToPar, 2) + ' vs par' : ''}</div>
           </div>
         </div>
       </div>
@@ -1133,81 +1313,301 @@
 
       ${renderShotAnalytics(st)}
 
-      <div class="card">
-        <h2 class="card-title">Scoring by Par &amp; Distribution</h2>
-        ${[3, 4, 5].map(p => {
-          const arr = st.parBuckets[p];
-          if (!arr.length) return '';
-          const avgTp = arr.reduce((a, b) => a + b, 0) / arr.length;
-          const dblPct = (arr.filter(x => x >= 2).length / arr.length) * 100;
-          const pctBar = Math.min(100, Math.max(8, ((avgTp + 0.5) / 1.8) * 100));
-          const col = avgTp <= 0.3 ? '#16a34a' : avgTp <= 0.6 ? '#d97706' : '#dc2626';
-          return `
-            <div class="bar-row">
-              <div class="bar-label">Par ${p} (${(p + avgTp).toFixed(2)})</div>
-              <div class="bar-track"><div class="bar-fill" style="width:${pctBar}%; background:${col};"></div></div>
-              <div class="bar-val">${fmtDelta(avgTp, 2)} · ${dblPct.toFixed(0)}% D+</div>
-            </div>
-          `;
-        }).join('')}
-
-        <div class="entry-divider"></div>
-
-        ${distRows.map(d => {
-          const pct = st.dist.total ? (d.count / st.dist.total) * 100 : 0;
-          return `
-            <div class="bar-row">
-              <div class="bar-label">${d.label}</div>
-              <div class="bar-track"><div class="bar-fill" style="width:${pct}%; background:${d.color};"></div></div>
-              <div class="bar-val">${pct.toFixed(1)}% (${d.count})</div>
-            </div>
-          `;
-        }).join('')}
-      </div>
+      ${st.dist.total ? `
+        <div class="card">
+          <h2 class="card-title">Scoring by Par &amp; Distribution</h2>
+          ${[3, 4, 5].map(p => {
+            const arr = st.parBuckets[p];
+            if (!arr.length) return '';
+            const avgTp = arr.reduce((a, b) => a + b, 0) / arr.length;
+            const dblPct = (arr.filter(x => x >= 2).length / arr.length) * 100;
+            const pctBar = Math.min(100, Math.max(8, ((avgTp + 0.5) / 1.8) * 100));
+            const col = avgTp <= 0.3 ? '#16a34a' : avgTp <= 0.6 ? '#d97706' : '#dc2626';
+            return `
+              <div class="bar-row">
+                <div class="bar-label">Par ${p} (${(p + avgTp).toFixed(2)})</div>
+                <div class="bar-track"><div class="bar-fill" style="width:${pctBar}%; background:${col};"></div></div>
+                <div class="bar-val">${fmtDelta(avgTp, 2)} · ${dblPct.toFixed(0)}% D+</div>
+              </div>
+            `;
+          }).join('')}
+          <div class="entry-divider"></div>
+          ${distRows.map(d => {
+            const pct = st.dist.total ? (d.count / st.dist.total) * 100 : 0;
+            return `
+              <div class="bar-row">
+                <div class="bar-label">${d.label}</div>
+                <div class="bar-track"><div class="bar-fill" style="width:${pct}%; background:${d.color};"></div></div>
+                <div class="bar-val">${pct.toFixed(1)}% (${d.count})</div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      ` : ''}
 
       <div class="card">
         <h2 class="card-title">
-          <span>Hillandale 18-Hole Ranking</span>
-          <div class="sort-pills">
-            <button class="sort-pill ${state.rankSort === 'best' ? 'active' : ''}" data-sort="best" type="button">Best</button>
-            <button class="sort-pill ${state.rankSort === 'worst' ? 'active' : ''}" data-sort="worst" type="button">Worst</button>
-            <button class="sort-pill ${state.rankSort === 'hole' ? 'active' : ''}" data-sort="hole" type="button">1–18</button>
+          <span>18-Hole Ranking</span>
+          <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+            ${state.statsFilter === 'all' ? `
+              <select class="course-select" id="rankCourseSelect" style="font-size:11.5px;padding:3px 7px;" aria-label="Course for hole ranking">
+                ${courses.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === st.rankCourse.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
+              </select>
+            ` : ''}
+            <div class="sort-pills">
+              <button class="sort-pill ${state.rankSort === 'best' ? 'active' : ''}" data-sort="best" type="button">Best</button>
+              <button class="sort-pill ${state.rankSort === 'worst' ? 'active' : ''}" data-sort="worst" type="button">Worst</button>
+              <button class="sort-pill ${state.rankSort === 'hole' ? 'active' : ''}" data-sort="hole" type="button">1–18</button>
+            </div>
           </div>
         </h2>
-        <table class="rank-table">
-          <thead>
-            <tr>
-              <th>#</th>
-              <th>Hole</th>
-              <th>Avg</th>
-              <th>vs Par</th>
-              <th>B / P / Bg / D+</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${sortedHoles.map((h, i) => {
-              const cls = h.avgToPar <= 0.25 ? 'delta-good' : h.avgToPar >= 0.75 ? 'delta-bad' : 'delta-mid';
-              return `
-                <tr>
-                  <td>${state.rankSort === 'hole' ? h.hole : i + 1}</td>
-                  <td><strong>H${h.hole}</strong> <span class="muted">P${h.par} · HCP ${h.hcp}</span></td>
-                  <td>${h.avgScore !== null ? h.avgScore.toFixed(2) : '—'}</td>
-                  <td class="${cls}">${h.avgToPar !== null ? fmtDelta(h.avgToPar, 2) : '—'}</td>
-                  <td class="muted">${h.birdie}/${h.parC}/${h.bogey}/${h.dbl}</td>
-                </tr>
-              `;
-            }).join('')}
-          </tbody>
-        </table>
+        ${hasRankData ? `
+          <table class="rank-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Hole</th>
+                <th>Avg</th>
+                <th>vs Par</th>
+                <th>B / P / Bg / D+</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${sortedHoles.map((h, i) => {
+                const cls = h.avgToPar <= 0.25 ? 'delta-good' : h.avgToPar >= 0.75 ? 'delta-bad' : 'delta-mid';
+                return `
+                  <tr>
+                    <td>${state.rankSort === 'hole' ? h.hole : i + 1}</td>
+                    <td><strong>H${h.hole}</strong> <span class="muted">P${h.par} · HCP ${h.hcp || '—'}</span></td>
+                    <td>${h.avgScore !== null ? h.avgScore.toFixed(2) : '—'}</td>
+                    <td class="${cls}">${h.avgToPar !== null ? fmtDelta(h.avgToPar, 2) : '—'}</td>
+                    <td class="muted">${h.birdie}/${h.parC}/${h.bogey}/${h.dbl}</td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        ` : `<p class="muted">No rounds logged at ${escapeHtml(st.rankCourse.name)} yet.</p>`}
       </div>
     `;
 
+    const hcpSel = document.getElementById('hcpCourseSelect');
+    if (hcpSel) hcpSel.onchange = ev => { state.hcpCourseId = ev.target.value; render(); };
+
+    document.getElementById('statsCourseFilter').onchange = ev => {
+      state.statsFilter = ev.target.value;
+      if (state.statsFilter !== 'all') {
+        state.hcpCourseId = state.statsFilter;
+        state.rankCourseId = state.statsFilter;
+      }
+      render();
+    };
+
+    const rankSel = document.getElementById('rankCourseSelect');
+    if (rankSel) rankSel.onchange = ev => { state.rankCourseId = ev.target.value; render(); };
+
     main.querySelectorAll('[data-sort]').forEach(btn => {
+      btn.onclick = () => { state.rankSort = btn.dataset.sort; render(); };
+    });
+  }
+
+  // ---------- COURSES TAB ----------
+  function renderCoursesTab(main) {
+    const courses = allCourses();
+
+    main.innerHTML = `
+      <div class="card">
+        <h2 class="card-title">
+          <span>Your Golf Courses (${courses.length})</span>
+          <label class="btn btn-sm" style="cursor:pointer;">
+            Import Course JSON
+            <input id="importCourseInput" type="file" accept="application/json" style="display:none;" />
+          </label>
+        </h2>
+        <div class="round-list">
+          ${courses.map(c => {
+            const parT = courseParTotals(c, false);
+            const rds = state.rounds.filter(r => r.courseId === c.id).length;
+            return `
+              <div class="round-item" style="cursor:default;">
+                <div>
+                  <div class="round-date">${escapeHtml(c.name)}</div>
+                  <div class="round-meta">${escapeHtml(c.city || '')} · Par ${parT.total} (Out ${parT.out} / In ${parT.in}) · ${rds} round${rds === 1 ? '' : 's'}</div>
+                  <div class="round-chips">
+                    ${c.tees.map(t => `
+                      <span class="chip">
+                        <span class="tee-swatch" style="background:${escapeHtml(t.color || '#94a3b8')};display:inline-block;margin-right:3px;vertical-align:middle;"></span>${escapeHtml(t.name)} ${t.yards ? t.yards + 'y' : ''} (${t.rating}/${t.slope})
+                      </span>
+                    `).join('')}
+                  </div>
+                  <div style="margin-top:8px; display:flex; gap:6px; flex-wrap:wrap;">
+                    <button class="btn btn-sm btn-primary" data-play-course="${escapeHtml(c.id)}" type="button">Play Course</button>
+                    <button class="btn btn-sm" data-export-course="${escapeHtml(c.id)}" type="button">Export JSON</button>
+                    ${!c.builtIn ? `<button class="btn btn-sm btn-danger" data-del-course="${escapeHtml(c.id)}" type="button">Delete</button>` : ''}
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+
+      <div class="card">
+        <details id="addCourseDetails">
+          <summary style="cursor:pointer; font-weight:700; font-size:14.5px; color:#14532d;">
+            + Add New Custom Course (Quick 18-Hole Builder)
+          </summary>
+          <form id="addCourseForm" style="margin-top:12px;">
+            <div class="form-grid">
+              <div class="form-field">
+                <label for="ncName">Course Name *</label>
+                <input id="ncName" type="text" required placeholder="e.g. Duke University GC" />
+              </div>
+              <div class="form-field">
+                <label for="ncCity">City / State</label>
+                <input id="ncCity" type="text" placeholder="e.g. Durham, NC" />
+              </div>
+              <div class="form-field">
+                <label for="ncTee">Tee Box</label>
+                <select id="ncTee">
+                  <option value="Blue">Blue</option>
+                  <option value="White" selected>White</option>
+                  <option value="Gold">Gold</option>
+                  <option value="Red">Red</option>
+                  <option value="Black">Black</option>
+                  <option value="Green">Green</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label for="ncRating">Course Rating *</label>
+                <input id="ncRating" type="number" step="0.1" value="70.5" required />
+              </div>
+              <div class="form-field">
+                <label for="ncSlope">Slope Rating *</label>
+                <input id="ncSlope" type="number" step="1" value="125" required />
+              </div>
+            </div>
+
+            <div class="section-label">18 Holes — Par &amp; Optional Yards</div>
+            <div class="hole-builder-grid">
+              ${Array.from({ length: 18 }, (_, i) => `
+                <div class="hb-cell">
+                  <div class="hb-head">Hole ${i + 1}</div>
+                  <div class="hb-inputs">
+                    <select data-hb-par="${i + 1}" aria-label="Hole ${i + 1} Par">
+                      <option value="3">P3</option>
+                      <option value="4" selected>P4</option>
+                      <option value="5">P5</option>
+                    </select>
+                    <input type="number" data-hb-yds="${i + 1}" placeholder="Yds" min="50" max="750" aria-label="Hole ${i + 1} Yards" />
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+            <button class="btn btn-primary" type="submit">Save Course to Library</button>
+          </form>
+        </details>
+      </div>
+    `;
+
+    main.querySelectorAll('[data-play-course]').forEach(btn => {
       btn.onclick = () => {
-        state.rankSort = btn.dataset.sort;
+        const cid = btn.dataset.playCourse;
+        state.activeRound = createBlankRound(cid);
+        state.hcpCourseId = cid;
+        saveActiveRound();
+        state.tab = 'scorecard';
+        showToast(`Ready to play ${getCourse(cid).name}`);
         render();
       };
     });
+
+    main.querySelectorAll('[data-export-course]').forEach(btn => {
+      btn.onclick = () => {
+        const c = getCourse(btn.dataset.exportCourse);
+        triggerDownload(`${c.id}_course.json`, JSON.stringify(c, null, 2), 'application/json');
+        showToast(`Exported ${c.name} JSON`);
+      };
+    });
+
+    main.querySelectorAll('[data-del-course]').forEach(btn => {
+      btn.onclick = () => {
+        const c = getCourse(btn.dataset.delCourse);
+        if (!confirm(`Delete custom course "${c.name}"?`)) return;
+        state.customCourses = state.customCourses.filter(x => x.id !== c.id);
+        saveCustomCourses();
+        showToast('Custom course deleted');
+        render();
+      };
+    });
+
+    document.getElementById('importCourseInput').onchange = async ev => {
+      const file = ev.target.files?.[0];
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text());
+        const list = Array.isArray(parsed) ? parsed : [parsed];
+        let count = 0;
+        for (const c of list) {
+          if (c && c.id && c.name && Array.isArray(c.holes) && c.holes.length === 18 && Array.isArray(c.tees) && c.tees.length) {
+            c.builtIn = false;
+            const idx = state.customCourses.findIndex(x => x.id === c.id);
+            if (idx >= 0) state.customCourses[idx] = c;
+            else state.customCourses.push(c);
+            count += 1;
+          }
+        }
+        if (!count) throw new Error('Invalid course schema');
+        saveCustomCourses();
+        showToast(`Imported ${count} course(s)!`);
+        render();
+      } catch (_) {
+        showToast('Invalid course JSON file');
+      }
+    };
+
+    document.getElementById('addCourseForm').onsubmit = ev => {
+      ev.preventDefault();
+      const name = document.getElementById('ncName').value.trim();
+      if (!name) return;
+      const city = document.getElementById('ncCity').value.trim();
+      const teeName = document.getElementById('ncTee').value;
+      const rating = parseFloat(document.getElementById('ncRating').value) || 70.0;
+      const slope = parseInt(document.getElementById('ncSlope').value, 10) || 125;
+      const teeColorMap = { Black: '#1e293b', Blue: '#2563eb', White: '#94a3b8', Gold: '#eab308', Green: '#16a34a', Red: '#dc2626' };
+
+      const holes = [];
+      let outY = 0, inY = 0;
+      for (let i = 1; i <= 18; i += 1) {
+        const par = parseInt(main.querySelector(`[data-hb-par="${i}"]`).value, 10) || 4;
+        const yds = parseInt(main.querySelector(`[data-hb-yds="${i}"]`).value, 10) || 0;
+        if (i <= 9) outY += yds; else inY += yds;
+        holes.push({
+          hole: i, par, parLadies: par, hcp: i,
+          yards: yds ? { [teeName]: yds } : {},
+        });
+      }
+
+      const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `course-${Date.now()}`;
+      const newCourse = {
+        id, name, city, defaultTee: teeName, builtIn: false,
+        tees: [{
+          name: teeName,
+          color: teeColorMap[teeName] || '#94a3b8',
+          rating, slope,
+          isLadies: teeName === 'Red',
+          out: outY, in: inY, yards: outY + inY,
+        }],
+        holes,
+      };
+
+      const idx = state.customCourses.findIndex(x => x.id === id);
+      if (idx >= 0) state.customCourses[idx] = newCourse;
+      else state.customCourses.push(newCourse);
+      saveCustomCourses();
+      showToast(`Added ${name}!`);
+      render();
+    };
   }
 
   // ---------- EXPORT TAB ----------
@@ -1223,20 +1623,21 @@
     const lines = [cols.join(',')];
     const sorted = [...state.rounds].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
     for (const r of sorted) {
-      const tee = TEE_ORDER.includes(r.tee) ? r.tee : 'White';
-      for (const c of COURSE) {
+      const course = getCourse(r.courseId);
+      const teeObj = getTeeObj(course, r.tee);
+      for (const c of course.holes) {
         const e = r.holes?.[String(c.hole)];
         if (!e || typeof e.score !== 'number') continue;
-        const holePar = getParForTee(c, tee);
+        const holePar = getHolePar(c, teeObj);
         const row = [
           r.id,
           r.date,
-          'Hillandale Golf Course (18)',
-          tee,
+          course.name,
+          teeObj.name,
           c.hole,
           c.par,
-          c.parLadies,
-          c.hcp,
+          c.parLadies || c.par,
+          c.hcp || '',
           e.score,
           e.score - holePar,
           e.teeShot || '',
@@ -1267,14 +1668,14 @@
   function renderExportTab(main) {
     main.innerHTML = `
       <div class="card">
-        <h2 class="card-title">Export Your Hillandale Data</h2>
+        <h2 class="card-title">Export Your Golf Data</h2>
         <p class="muted" style="margin-top:0;">
-          Download all <strong>${state.rounds.length} rounds</strong> as a hole-by-hole CSV
-          (with Score, Tee Shot, 2nd Shot, Sand, Approach, Putt, and Penalty columns) or JSON backup.
+          Download all <strong>${state.rounds.length} rounds</strong> across all courses as a hole-by-hole CSV
+          or a complete JSON backup (includes saved rounds &amp; custom courses).
         </p>
         <div style="display:flex; flex-direction:column; gap:8px; max-width:420px;">
           <button class="btn btn-primary btn-block" id="exportCsvBtn" type="button">
-            Download CSV (hillandale_scores.csv)
+            Download CSV (golf_scores.csv)
           </button>
           <button class="btn btn-block" id="exportJsonBtn" type="button">
             Download JSON Backup
@@ -1287,33 +1688,21 @@
       </div>
 
       <div class="card">
-        <h2 class="card-title">Use Offline on Your Phone</h2>
-        <ol class="muted" style="padding-left:18px; margin:0; display:flex; flex-direction:column; gap:6px;">
-          <li>Host <code>hillandale-app/</code> (free on <strong>Netlify Drop</strong> or <strong>GitHub Pages</strong>, or locally via <code>python3 -m http.server 8080</code>).</li>
-          <li>Open in <strong>Safari (iPhone)</strong> → <strong>Share → Add to Home Screen</strong> (or <strong>Chrome → Install App</strong> on Android).</li>
-          <li>Works 100% offline on the golf course; every dropdown selection auto-saves locally.</li>
-        </ol>
-      </div>
-
-      <div class="card">
         <h2 class="card-title">Reset Data</h2>
         <button class="btn btn-danger" id="resetSeedBtn" type="button">
-          Reset to Original 12 Imported Rounds
+          Reset to Original 12 Hillandale Rounds
         </button>
       </div>
     `;
 
     document.getElementById('exportCsvBtn').onclick = () => {
-      triggerDownload(`hillandale_scores_${todayIso()}.csv`, buildCsv(), 'text/csv;charset=utf-8');
+      triggerDownload(`golf_scores_${todayIso()}.csv`, buildCsv(), 'text/csv;charset=utf-8');
       showToast('CSV downloaded');
     };
 
     document.getElementById('exportJsonBtn').onclick = () => {
-      triggerDownload(
-        `hillandale_backup_${todayIso()}.json`,
-        JSON.stringify(state.rounds, null, 2),
-        'application/json'
-      );
+      const payload = { rounds: state.rounds, customCourses: state.customCourses };
+      triggerDownload(`golf_backup_${todayIso()}.json`, JSON.stringify(payload, null, 2), 'application/json');
       showToast('JSON backup downloaded');
     };
 
@@ -1322,18 +1711,25 @@
       if (!file) return;
       try {
         const parsed = JSON.parse(await file.text());
-        if (!Array.isArray(parsed)) throw new Error('Expected array');
-        const map = new Map(state.rounds.map(r => [r.id, r]));
+        const incomingRounds = Array.isArray(parsed) ? parsed : (parsed.rounds || []);
+        const incomingCourses = Array.isArray(parsed?.customCourses) ? parsed.customCourses : [];
+
+        const cMap = new Map(state.customCourses.map(c => [c.id, c]));
+        for (const c of incomingCourses) if (c && c.id) cMap.set(c.id, c);
+        state.customCourses = [...cMap.values()];
+        saveCustomCourses();
+
+        const rMap = new Map(state.rounds.map(r => [r.id, r]));
         let added = 0;
-        for (const r of parsed) {
+        for (const r of incomingRounds) {
           if (r && r.id && r.holes) {
-            if (!map.has(r.id)) added += 1;
-            map.set(r.id, r);
+            if (!rMap.has(r.id)) added += 1;
+            rMap.set(r.id, normalizeRound(r));
           }
         }
-        state.rounds = [...map.values()].sort((a, b) => a.date.localeCompare(b.date));
+        state.rounds = [...rMap.values()].sort((a, b) => a.date.localeCompare(b.date));
         saveRounds();
-        showToast(`Imported ${parsed.length} rounds (${added} new)`);
+        showToast(`Imported ${incomingRounds.length} rounds (${added} new)`);
         render();
       } catch (_) {
         showToast('Invalid JSON file');
@@ -1341,10 +1737,10 @@
     };
 
     document.getElementById('resetSeedBtn').onclick = () => {
-      if (confirm('Replace all saved rounds with the original 12 imported Hole19 rounds?')) {
+      if (confirm('Replace all saved rounds with the original 12 imported Hillandale rounds?')) {
         state.rounds = JSON.parse(JSON.stringify(SEED_ROUNDS));
         saveRounds();
-        showToast('Reset to 12 seed rounds');
+        showToast('Reset to 12 Hillandale rounds');
         render();
       }
     };

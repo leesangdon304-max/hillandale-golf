@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hillandale-golf-v9';
+const CACHE_NAME = 'hillandale-golf-v10';
 const ASSETS = [
   './',
   './index.html',
