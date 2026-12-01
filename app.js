@@ -31,6 +31,7 @@
     rounds: [],
     activeRound: null,
     scanBusy: false,
+    scanStatusText: '',
     scanError: '',
     scannedCourse: null,
     editingApiKey: false,
@@ -1570,6 +1571,7 @@ If multiple images are provided (e.g. front 9 and back 9, or yardage side and ra
     }
 
     state.scanBusy = true;
+    state.scanStatusText = 'Reading scorecard with Gemini (gemini-4-hydrogen)... usually 5–10 seconds.';
     state.scanError = '';
     state.scannedCourse = null;
     render();
@@ -1581,31 +1583,62 @@ If multiple images are provided (e.g. front 9 and back 9, or yardage side and ra
         imgBlocks.push({ type: 'image', data: b.data, mime_type: b.mime_type });
       }
 
-      const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: JSON.stringify({
-          model: 'gemini-4-hydrogen',
-          store: false,
-          input: [
-            { type: 'text', text: COURSE_SCAN_PROMPT },
-            ...imgBlocks,
-          ],
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: COURSE_SCAN_SCHEMA,
-          },
-        }),
-      });
+      const attempts = [
+        { model: 'gemini-4-hydrogen', delayMs: 0 },
+        { model: 'gemini-4-hydrogen', delayMs: 2000 },
+        { model: 'gemini-4-argon', delayMs: 1000 },
+        { model: 'gemini-3.5-flash-lite', delayMs: 1000 },
+      ];
 
-      const respJson = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
-        const msg = respJson?.error?.message || JSON.stringify(respJson) || `HTTP ${resp.status}`;
-        throw new Error(`HTTP ${resp.status}: ${msg}`);
+      let respJson = null;
+      let lastError = null;
+
+      for (let i = 0; i < attempts.length; i += 1) {
+        const { model, delayMs } = attempts[i];
+        if (delayMs > 0) {
+          state.scanStatusText = `Server busy (503) — retrying with ${model}...`;
+          render();
+          await new Promise(resolve => setTimeout(resolve, delayMs));
+        }
+
+        const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify({
+            model,
+            store: false,
+            input: [
+              { type: 'text', text: COURSE_SCAN_PROMPT },
+              ...imgBlocks,
+            ],
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: COURSE_SCAN_SCHEMA,
+            },
+          }),
+        });
+
+        const parsed = await resp.json().catch(() => ({}));
+        if (resp.ok) {
+          respJson = parsed;
+          break;
+        }
+
+        const msg = parsed?.error?.message || JSON.stringify(parsed) || `HTTP ${resp.status}`;
+        lastError = new Error(`HTTP ${resp.status} (${model}): ${msg}`);
+
+        // Only retry/fallback on transient server overload or rate-limit errors
+        if (![429, 500, 502, 503, 504].includes(resp.status)) {
+          throw lastError;
+        }
+      }
+
+      if (!respJson) {
+        throw lastError || new Error('Gemini servers are temporarily overloaded (HTTP 503). Please try again in a minute.');
       }
 
       const text = extractInteractionText(respJson);
@@ -1723,7 +1756,7 @@ If multiple images are provided (e.g. front 9 and back 9, or yardage side and ra
         </label>
 
         ${state.scanBusy ? `
-          <div class="scan-status loading">Reading scorecard with Gemini (gemini-4-hydrogen)... usually 5–10 seconds.</div>
+          <div class="scan-status loading">${escapeHtml(state.scanStatusText || 'Reading scorecard with Gemini...')}</div>
         ` : ''}
 
         ${state.scanError ? `
