@@ -13,6 +13,8 @@
 
   const SCORE_OPTS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
   const TEE_SHOT_OPTS = ['Fairway', 'Left', 'Right', 'Up', 'Down'];
+  const TEE_SHOT_PAR3_OPTS = ['Green', 'Left', 'Right', 'Up', 'Down'];
+  const TEE_SHOT_ALL_OPTS = ['Fairway', 'Green', 'Left', 'Right', 'Up', 'Down'];
   const GRADE_OPTS = ['A', 'B', 'C', 'F'];
   const PUTT_OPTS = [1, 2, 3];
   const PENALTY_OPTS = [1, 2, 3];
@@ -218,7 +220,7 @@
 
   function teeShotTone(val) {
     if (!val) return '';
-    return val === 'Fairway' ? 'tone-good' : 'tone-warn';
+    return (val === 'Fairway' || val === 'Green') ? 'tone-good' : 'tone-warn';
   }
 
   function gradeTone(val) {
@@ -265,7 +267,7 @@
         if (c.hole <= 9) { f9Holes += 1; f9Score += e.score; f9Par += holePar; }
         else { b9Holes += 1; b9Score += e.score; b9Par += holePar; }
       }
-      if (e.teeShot) { fwyTot += 1; if (e.teeShot === 'Fairway') fwyHit += 1; }
+      if (e.teeShot) { fwyTot += 1; if (e.teeShot === 'Fairway' || e.teeShot === 'Green') fwyHit += 1; }
       if (holePar >= 4 && GRADE_OPTS.includes(e.secondShot)) {
         secTot += 1; if (e.secondShot === 'A' || e.secondShot === 'B') secAB += 1;
       }
@@ -375,7 +377,7 @@
       const holePar = getHolePar(c, teeObj);
       const e = round.holes[String(c.hole)] || {};
       if (typeof e.score === 'number') { scoreSum += e.score; scoreN += 1; }
-      if (e.teeShot) { fwyN += 1; if (e.teeShot === 'Fairway') fwyHit += 1; }
+      if (e.teeShot) { fwyN += 1; if (e.teeShot === 'Fairway' || e.teeShot === 'Green') fwyHit += 1; }
       if (holePar >= 4 && GRADE_OPTS.includes(e.secondShot)) {
         secN += 1; if (e.secondShot === 'A' || e.secondShot === 'B') secAB += 1;
       }
@@ -410,7 +412,7 @@
 
     const naCell = () => `<td class="cell-na" aria-label="Not applicable">—</td>`;
 
-    const teeShort = { Fairway: 'FWY', Left: 'Left', Right: 'Right', Up: 'Up', Down: 'Down' };
+    const teeShort = { Fairway: 'FWY', Green: 'Green', Left: 'Left', Right: 'Right', Up: 'Up', Down: 'Down' };
     const nineYds = slice.reduce((a, c) => a + (c.yards?.[teeObj.name] || 0), 0);
     const hasYards = slice.some(c => c.yards?.[teeObj.name]);
     const showLadiesPar = Boolean(teeObj.isLadies);
@@ -476,7 +478,8 @@
                 <td class="col-label">Tee Shot</td>
                 ${slice.map(c => {
                   const e = round.holes[String(c.hole)] || {};
-                  return selectCell(c.hole, 'teeShot', TEE_SHOT_OPTS, e.teeShot, teeShotTone(e.teeShot), teeShort);
+                  const opts = getHolePar(c, teeObj) === 3 ? TEE_SHOT_PAR3_OPTS : TEE_SHOT_OPTS;
+                  return selectCell(c.hole, 'teeShot', opts, e.teeShot, teeShotTone(e.teeShot), teeShort);
                 }).join('')}
                 <td class="col-tot">${fwyN ? `${fwyHit}/${fwyN}` : '—'}</td>
                 ${includeTotalCol ? `<td class="col-tot">${totSum.fwyTot ? `${totSum.fwyHit}/${totSum.fwyTot}` : '—'}</td>` : ''}
@@ -903,7 +906,7 @@
     const parBuckets = { 3: [], 4: [], 5: [] };
     const dist = { birdie: 0, par: 0, bogey: 0, double: 0, total: 0 };
 
-    const teeShot = Object.fromEntries(TEE_SHOT_OPTS.map(k => [k, []]));
+    const teeShot = Object.fromEntries(TEE_SHOT_ALL_OPTS.map(k => [k, []]));
     const secondShot = Object.fromEntries(GRADE_OPTS.map(k => [k, []]));
     const thirdShot = Object.fromEntries(GRADE_OPTS.map(k => [k, []]));
     const sand = Object.fromEntries(GRADE_OPTS.map(k => [k, []]));
@@ -1082,7 +1085,7 @@
       `;
     }
 
-    const fwyHit = st.teeShot.Fairway;
+    const fwyHit = [...st.teeShot.Fairway, ...st.teeShot.Green];
     const fwyMiss = [...st.teeShot.Left, ...st.teeShot.Right, ...st.teeShot.Up, ...st.teeShot.Down];
     const gradeColors = { A: '#16a34a', B: '#2563eb', C: '#eab308', F: '#dc2626' };
 
@@ -1130,14 +1133,15 @@
                 <div class="kpi-sub">Miss avg: ${avg(fwyMiss) !== null ? fmtDelta(avg(fwyMiss), 2) : '—'}</div>
               </div>
             </div>
-            ${TEE_SHOT_OPTS.map(opt => {
+            ${TEE_SHOT_ALL_OPTS.map(opt => {
               const arr = st.teeShot[opt];
               if (!arr.length) return '';
               const pct = (arr.length / teeTot) * 100;
+              const isHit = opt === 'Fairway' || opt === 'Green';
               return `
                 <div class="bar-row">
                   <div class="bar-label">${opt} (${arr.length})</div>
-                  <div class="bar-track"><div class="bar-fill" style="width:${pct}%; background:${opt === 'Fairway' ? '#16a34a' : '#eab308'};"></div></div>
+                  <div class="bar-track"><div class="bar-fill" style="width:${pct}%; background:${isHit ? '#16a34a' : '#eab308'};"></div></div>
                   <div class="bar-val">${pct.toFixed(0)}% · ${fmtDelta(avg(arr), 2)}</div>
                 </div>
               `;
