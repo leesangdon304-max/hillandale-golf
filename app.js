@@ -13,9 +13,7 @@
 
   const SCORE_OPTS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
   const TEE_SHOT_OPTS = ['Fairway', 'Left', 'Right', 'Up', 'Down'];
-  const SECOND_SHOT_OPTS = ['A', 'B', 'C', 'F'];
-  const SAND_OPTS = [1, 2, 3];
-  const APPROACH_OPTS = ['Up & Down', 'Not'];
+  const GRADE_OPTS = ['A', 'B', 'C', 'F'];
   const PUTT_OPTS = [1, 2, 3];
   const PENALTY_OPTS = [1, 2, 3];
 
@@ -223,17 +221,11 @@
     return val === 'Fairway' ? 'tone-good' : 'tone-warn';
   }
 
-  function secondShotTone(val) {
+  function gradeTone(val) {
     if (val === 'A') return 'tone-good';
     if (val === 'B') return 'tone-ok';
     if (val === 'C') return 'tone-warn';
     if (val === 'F') return 'tone-bad';
-    return '';
-  }
-
-  function approachTone(val) {
-    if (val === 'Up & Down') return 'tone-good';
-    if (val === 'Not') return 'tone-warn';
     return '';
   }
 
@@ -255,9 +247,10 @@
     let f9Score = 0, f9Holes = 0, f9Par = 0;
     let b9Score = 0, b9Holes = 0, b9Par = 0;
     let fwyHit = 0, fwyTot = 0;
-    let abCount = 0, secTot = 0;
-    let sandSum = 0, sandHoles = 0;
-    let udHit = 0, appTot = 0;
+    let secAB = 0, secTot = 0;
+    let thirdAB = 0, thirdTot = 0;
+    let sandAB = 0, sandTot = 0;
+    let appAB = 0, appTot = 0;
     let puttSum = 0, puttHoles = 0;
     let penSum = 0;
 
@@ -273,9 +266,18 @@
         else { b9Holes += 1; b9Score += e.score; b9Par += holePar; }
       }
       if (e.teeShot) { fwyTot += 1; if (e.teeShot === 'Fairway') fwyHit += 1; }
-      if (e.secondShot) { secTot += 1; if (e.secondShot === 'A' || e.secondShot === 'B') abCount += 1; }
-      if (typeof e.sand === 'number') { sandSum += e.sand; sandHoles += 1; }
-      if (e.approach) { appTot += 1; if (e.approach === 'Up & Down') udHit += 1; }
+      if (holePar >= 4 && GRADE_OPTS.includes(e.secondShot)) {
+        secTot += 1; if (e.secondShot === 'A' || e.secondShot === 'B') secAB += 1;
+      }
+      if (holePar === 5 && GRADE_OPTS.includes(e.thirdShot)) {
+        thirdTot += 1; if (e.thirdShot === 'A' || e.thirdShot === 'B') thirdAB += 1;
+      }
+      if (GRADE_OPTS.includes(e.sand)) {
+        sandTot += 1; if (e.sand === 'A' || e.sand === 'B') sandAB += 1;
+      }
+      if (GRADE_OPTS.includes(e.approach)) {
+        appTot += 1; if (e.approach === 'A' || e.approach === 'B') appAB += 1;
+      }
       if (typeof e.putt === 'number') { puttSum += e.putt; puttHoles += 1; }
       if (typeof e.penalty === 'number') { penSum += e.penalty; }
     }
@@ -290,9 +292,10 @@
       f9Score, f9Holes, f9Par,
       b9Score, b9Holes, b9Par,
       fwyHit, fwyTot,
-      abCount, secTot,
-      sandSum, sandHoles,
-      udHit, appTot,
+      secAB, secTot,
+      thirdAB, thirdTot,
+      sandAB, sandTot,
+      appAB, appTot,
       puttSum, puttHoles,
       penSum, diff,
     };
@@ -359,21 +362,32 @@
 
     let scoreSum = 0, scoreN = 0, parMenSum = 0, parLadSum = 0;
     let fwyHit = 0, fwyN = 0;
-    let abHit = 0, secN = 0;
-    let sandSum = 0, sandN = 0;
-    let udHit = 0, appN = 0;
+    let secAB = 0, secN = 0;
+    let thirdAB = 0, thirdN = 0;
+    let sandAB = 0, sandN = 0;
+    let appAB = 0, appN = 0;
     let puttSum = 0, puttN = 0;
     let penSum = 0, penN = 0;
 
     for (const c of slice) {
       parMenSum += c.par;
       parLadSum += (c.parLadies || c.par);
+      const holePar = getHolePar(c, teeObj);
       const e = round.holes[String(c.hole)] || {};
       if (typeof e.score === 'number') { scoreSum += e.score; scoreN += 1; }
       if (e.teeShot) { fwyN += 1; if (e.teeShot === 'Fairway') fwyHit += 1; }
-      if (e.secondShot) { secN += 1; if (e.secondShot === 'A' || e.secondShot === 'B') abHit += 1; }
-      if (typeof e.sand === 'number') { sandSum += e.sand; sandN += 1; }
-      if (e.approach) { appN += 1; if (e.approach === 'Up & Down') udHit += 1; }
+      if (holePar >= 4 && GRADE_OPTS.includes(e.secondShot)) {
+        secN += 1; if (e.secondShot === 'A' || e.secondShot === 'B') secAB += 1;
+      }
+      if (holePar === 5 && GRADE_OPTS.includes(e.thirdShot)) {
+        thirdN += 1; if (e.thirdShot === 'A' || e.thirdShot === 'B') thirdAB += 1;
+      }
+      if (GRADE_OPTS.includes(e.sand)) {
+        sandN += 1; if (e.sand === 'A' || e.sand === 'B') sandAB += 1;
+      }
+      if (GRADE_OPTS.includes(e.approach)) {
+        appN += 1; if (e.approach === 'A' || e.approach === 'B') appAB += 1;
+      }
       if (typeof e.putt === 'number') { puttSum += e.putt; puttN += 1; }
       if (typeof e.penalty === 'number') { penSum += e.penalty; penN += 1; }
     }
@@ -394,8 +408,9 @@
       `;
     };
 
+    const naCell = () => `<td class="cell-na" aria-label="Not applicable">—</td>`;
+
     const teeShort = { Fairway: 'FWY', Left: 'Left', Right: 'Right', Up: 'Up', Down: 'Down' };
-    const appShort = { 'Up & Down': 'U&D', Not: 'Not' };
     const nineYds = slice.reduce((a, c) => a + (c.yards?.[teeObj.name] || 0), 0);
     const hasYards = slice.some(c => c.yards?.[teeObj.name]);
     const showLadiesPar = Boolean(teeObj.isLadies);
@@ -470,31 +485,43 @@
               <tr class="row-entry">
                 <td class="col-label">2nd Shot</td>
                 ${slice.map(c => {
+                  if (getHolePar(c, teeObj) === 3) return naCell();
                   const e = round.holes[String(c.hole)] || {};
-                  return selectCell(c.hole, 'secondShot', SECOND_SHOT_OPTS, e.secondShot, secondShotTone(e.secondShot));
+                  return selectCell(c.hole, 'secondShot', GRADE_OPTS, e.secondShot, gradeTone(e.secondShot));
                 }).join('')}
-                <td class="col-tot">${secN ? `${abHit}/${secN}` : '—'}</td>
-                ${includeTotalCol ? `<td class="col-tot">${totSum.secTot ? `${totSum.abCount}/${totSum.secTot}` : '—'}</td>` : ''}
+                <td class="col-tot">${secN ? `${secAB}/${secN}` : '—'}</td>
+                ${includeTotalCol ? `<td class="col-tot">${totSum.secTot ? `${totSum.secAB}/${totSum.secTot}` : '—'}</td>` : ''}
+              </tr>
+
+              <tr class="row-entry">
+                <td class="col-label">3rd Shot (P5)</td>
+                ${slice.map(c => {
+                  if (getHolePar(c, teeObj) !== 5) return naCell();
+                  const e = round.holes[String(c.hole)] || {};
+                  return selectCell(c.hole, 'thirdShot', GRADE_OPTS, e.thirdShot, gradeTone(e.thirdShot));
+                }).join('')}
+                <td class="col-tot">${thirdN ? `${thirdAB}/${thirdN}` : '—'}</td>
+                ${includeTotalCol ? `<td class="col-tot">${totSum.thirdTot ? `${totSum.thirdAB}/${totSum.thirdTot}` : '—'}</td>` : ''}
               </tr>
 
               <tr class="row-entry">
                 <td class="col-label">Sand</td>
                 ${slice.map(c => {
                   const e = round.holes[String(c.hole)] || {};
-                  return selectCell(c.hole, 'sand', SAND_OPTS, e.sand, countTone(e.sand));
+                  return selectCell(c.hole, 'sand', GRADE_OPTS, e.sand, gradeTone(e.sand));
                 }).join('')}
-                <td class="col-tot">${sandN ? sandSum : '—'}</td>
-                ${includeTotalCol ? `<td class="col-tot">${totSum.sandHoles ? totSum.sandSum : '—'}</td>` : ''}
+                <td class="col-tot">${sandN ? `${sandAB}/${sandN}` : '—'}</td>
+                ${includeTotalCol ? `<td class="col-tot">${totSum.sandTot ? `${totSum.sandAB}/${totSum.sandTot}` : '—'}</td>` : ''}
               </tr>
 
               <tr class="row-entry">
                 <td class="col-label">Approach</td>
                 ${slice.map(c => {
                   const e = round.holes[String(c.hole)] || {};
-                  return selectCell(c.hole, 'approach', APPROACH_OPTS, e.approach, approachTone(e.approach), appShort);
+                  return selectCell(c.hole, 'approach', GRADE_OPTS, e.approach, gradeTone(e.approach));
                 }).join('')}
-                <td class="col-tot">${appN ? `${udHit}/${appN}` : '—'}</td>
-                ${includeTotalCol ? `<td class="col-tot">${totSum.appTot ? `${totSum.udHit}/${totSum.appTot}` : '—'}</td>` : ''}
+                <td class="col-tot">${appN ? `${appAB}/${appN}` : '—'}</td>
+                ${includeTotalCol ? `<td class="col-tot">${totSum.appTot ? `${totSum.appAB}/${totSum.appTot}` : '—'}</td>` : ''}
               </tr>
 
               <tr class="row-entry">
@@ -582,14 +609,14 @@
             <div class="kpi-sub">${s.fwyTot ? `${s.fwyHit}/${s.fwyTot} fairway` : 'Select Tee Shot'}</div>
           </div>
           <div class="kpi-box">
-            <div class="kpi-label">2nd Shot (A / B)</div>
-            <div class="kpi-val">${s.secTot ? `${Math.round((s.abCount / s.secTot) * 100)}%` : '—'}</div>
-            <div class="kpi-sub">${s.secTot ? `${s.abCount}/${s.secTot} A or B` : 'Grade A / B / C / F'}</div>
+            <div class="kpi-label">2nd / 3rd Shot (A·B)</div>
+            <div class="kpi-val">${s.secTot ? `${Math.round((s.secAB / s.secTot) * 100)}%` : '—'}</div>
+            <div class="kpi-sub">2nd: ${s.secTot ? `${s.secAB}/${s.secTot}` : '—'} · 3rd(P5): ${s.thirdTot ? `${s.thirdAB}/${s.thirdTot}` : '—'}</div>
           </div>
           <div class="kpi-box">
-            <div class="kpi-label">Approach / Putts</div>
+            <div class="kpi-label">Approach / Sand / Putts</div>
             <div class="kpi-val">${s.puttHoles ? `${s.puttSum} putts` : '—'}</div>
-            <div class="kpi-sub">U&amp;D: ${s.appTot ? `${s.udHit}/${s.appTot}` : '—'} · Sand: ${s.sandSum} · Pen: ${s.penSum}</div>
+            <div class="kpi-sub">App A/B: ${s.appTot ? `${s.appAB}/${s.appTot}` : '—'} · Sand A/B: ${s.sandTot ? `${s.sandAB}/${s.sandTot}` : '—'} · Pen: ${s.penSum}</div>
           </div>
         </div>
       </div>
@@ -647,7 +674,7 @@
             delete round.holes[holeKey];
           }
         } else {
-          const isNumeric = ['score', 'sand', 'putt', 'penalty'].includes(field);
+          const isNumeric = ['score', 'putt', 'penalty'].includes(field);
           round.holes[holeKey][field] = isNumeric ? Number(raw) : raw;
         }
         saveActiveRound();
@@ -721,10 +748,11 @@
             if (s.f9Holes && s.b9Holes) chips.push(`Out ${s.f9Score} / In ${s.b9Score}`);
             else chips.push(`${s.holes} holes`);
             if (s.fwyTot) chips.push(`FWY ${s.fwyHit}/${s.fwyTot}`);
-            if (s.secTot) chips.push(`2nd A/B ${s.abCount}/${s.secTot}`);
-            if (s.appTot) chips.push(`U&D ${s.udHit}/${s.appTot}`);
+            if (s.secTot) chips.push(`2nd A/B ${s.secAB}/${s.secTot}`);
+            if (s.thirdTot) chips.push(`3rd A/B ${s.thirdAB}/${s.thirdTot}`);
+            if (s.appTot) chips.push(`App A/B ${s.appAB}/${s.appTot}`);
+            if (s.sandTot) chips.push(`Sand A/B ${s.sandAB}/${s.sandTot}`);
             if (s.puttHoles) chips.push(`${s.puttSum} putts`);
-            if (s.sandSum) chips.push(`Sand ${s.sandSum}`);
             if (s.penSum) chips.push(`Pen ${s.penSum}`);
 
             return `
@@ -876,9 +904,10 @@
     const dist = { birdie: 0, par: 0, bogey: 0, double: 0, total: 0 };
 
     const teeShot = Object.fromEntries(TEE_SHOT_OPTS.map(k => [k, []]));
-    const secondShot = Object.fromEntries(SECOND_SHOT_OPTS.map(k => [k, []]));
-    const sand = { hits: [], sum: 0 };
-    const approach = Object.fromEntries(APPROACH_OPTS.map(k => [k, []]));
+    const secondShot = Object.fromEntries(GRADE_OPTS.map(k => [k, []]));
+    const thirdShot = Object.fromEntries(GRADE_OPTS.map(k => [k, []]));
+    const sand = Object.fromEntries(GRADE_OPTS.map(k => [k, []]));
+    const approach = Object.fromEntries(GRADE_OPTS.map(k => [k, []]));
     const putt = { all: [], byCount: { 1: [], 2: [], 3: [] } };
     const penalty = { hits: [], sum: 0 };
 
@@ -907,8 +936,9 @@
         else dist.double += 1;
 
         if (e.teeShot && teeShot[e.teeShot]) teeShot[e.teeShot].push(tp);
-        if (e.secondShot && secondShot[e.secondShot]) secondShot[e.secondShot].push(tp);
-        if (typeof e.sand === 'number') { sand.hits.push(tp); sand.sum += e.sand; }
+        if (holePar >= 4 && e.secondShot && secondShot[e.secondShot]) secondShot[e.secondShot].push(tp);
+        if (holePar === 5 && e.thirdShot && thirdShot[e.thirdShot]) thirdShot[e.thirdShot].push(tp);
+        if (e.sand && sand[e.sand]) sand[e.sand].push(tp);
         if (e.approach && approach[e.approach]) approach[e.approach].push(tp);
         if (typeof e.putt === 'number') {
           putt.all.push(e.putt);
@@ -967,7 +997,7 @@
       b9Avg: b9N ? b9ScoreSum / b9N : null,
       b9ToPar: b9N ? b9ToParSum / b9N : null,
       parBuckets, dist,
-      teeShot, secondShot, sand, approach, putt, penalty,
+      teeShot, secondShot, thirdShot, sand, approach, putt, penalty,
       whs, hcpCourse,
       rankCourse, holeStats,
       courseComparison: Object.values(byCourse),
@@ -1030,18 +1060,22 @@
 
   function renderShotAnalytics(st) {
     const avg = arr => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null);
-    const teeTot = Object.values(st.teeShot).reduce((a, b) => a + b.length, 0);
-    const secTot = Object.values(st.secondShot).reduce((a, b) => a + b.length, 0);
-    const appTot = Object.values(st.approach).reduce((a, b) => a + b.length, 0);
+    const sumCounts = obj => Object.values(obj).reduce((a, b) => a + b.length, 0);
+
+    const teeTot = sumCounts(st.teeShot);
+    const secTot = sumCounts(st.secondShot);
+    const thirdTot = sumCounts(st.thirdShot);
+    const sandTot = sumCounts(st.sand);
+    const appTot = sumCounts(st.approach);
     const puttTot = st.putt.all.length;
 
-    if (!teeTot && !secTot && !appTot && !puttTot && !st.sand.hits.length && !st.penalty.hits.length) {
+    if (!teeTot && !secTot && !thirdTot && !sandTot && !appTot && !puttTot && !st.penalty.hits.length) {
       return `
         <div class="card">
           <h2 class="card-title">Shot Breakdown &amp; Score Impact</h2>
           <div class="callout">
             Once you log a round on the <strong>Scorecard</strong> tab with <strong>Tee Shot</strong>,
-            <strong>2nd Shot (A/B/C/F)</strong>, <strong>Sand</strong>, <strong>Approach (Up &amp; Down)</strong>,
+            <strong>2nd / 3rd Shot</strong>, <strong>Sand</strong>, <strong>Approach (A/B/C/F)</strong>,
             <strong>Putt</strong>, and <strong>Penalty</strong>, exact strokes-saved impact will appear here automatically.
           </div>
         </div>
@@ -1050,109 +1084,106 @@
 
     const fwyHit = st.teeShot.Fairway;
     const fwyMiss = [...st.teeShot.Left, ...st.teeShot.Right, ...st.teeShot.Up, ...st.teeShot.Down];
-    const udArr = st.approach['Up & Down'];
-    const notUdArr = st.approach.Not;
-    const secColors = { A: '#16a34a', B: '#0284c7', C: '#d97706', F: '#dc2626' };
+    const gradeColors = { A: '#16a34a', B: '#2563eb', C: '#eab308', F: '#dc2626' };
+
+    const renderGradeBlock = (title, bucket, total, withDivider) => {
+      if (!total) return '';
+      return `
+        ${withDivider ? '<div class="entry-divider"></div>' : ''}
+        <div class="section-label">${title} (${total} shots)</div>
+        ${GRADE_OPTS.map(grade => {
+          const arr = bucket[grade];
+          if (!arr.length) return '';
+          const pct = (arr.length / total) * 100;
+          return `
+            <div class="bar-row">
+              <div class="bar-label">Grade ${grade} (${arr.length})</div>
+              <div class="bar-track"><div class="bar-fill" style="width:${pct}%; background:${gradeColors[grade]};"></div></div>
+              <div class="bar-val">${pct.toFixed(0)}% · ${fmtDelta(avg(arr), 2)}</div>
+            </div>
+          `;
+        }).join('')}
+      `;
+    };
+
+    let hasPrev = false;
+    const nextDivider = () => { const d = hasPrev; hasPrev = true; return d; };
 
     return `
       <div class="card">
         <h2 class="card-title">Shot Breakdown &amp; Score Impact</h2>
 
-        ${teeTot ? `
-          <div class="section-label">Tee Shot (${teeTot} holes)</div>
-          <div class="kpi-grid" style="margin-bottom:8px;">
-            <div class="kpi-box">
-              <div class="kpi-label">Fairway Hit %</div>
-              <div class="kpi-val">${((fwyHit.length / teeTot) * 100).toFixed(0)}%</div>
-              <div class="kpi-sub">${fwyHit.length}/${teeTot} fairways</div>
-            </div>
-            <div class="kpi-box">
-              <div class="kpi-label">Fairway vs. Miss</div>
-              <div class="kpi-val">${avg(fwyHit) !== null ? fmtDelta(avg(fwyHit), 2) : '—'}</div>
-              <div class="kpi-sub">Miss avg: ${avg(fwyMiss) !== null ? fmtDelta(avg(fwyMiss), 2) : '—'}</div>
-            </div>
-          </div>
-          ${TEE_SHOT_OPTS.map(opt => {
-            const arr = st.teeShot[opt];
-            if (!arr.length) return '';
-            const pct = (arr.length / teeTot) * 100;
-            return `
-              <div class="bar-row">
-                <div class="bar-label">${opt} (${arr.length})</div>
-                <div class="bar-track"><div class="bar-fill" style="width:${pct}%; background:${opt === 'Fairway' ? '#16a34a' : '#d97706'};"></div></div>
-                <div class="bar-val">${pct.toFixed(0)}% · ${fmtDelta(avg(arr), 2)}</div>
+        ${teeTot ? (() => {
+          const d = nextDivider();
+          return `
+            ${d ? '<div class="entry-divider"></div>' : ''}
+            <div class="section-label">Tee Shot (${teeTot} holes)</div>
+            <div class="kpi-grid" style="margin-bottom:8px;">
+              <div class="kpi-box">
+                <div class="kpi-label">Fairway Hit %</div>
+                <div class="kpi-val">${((fwyHit.length / teeTot) * 100).toFixed(0)}%</div>
+                <div class="kpi-sub">${fwyHit.length}/${teeTot} fairways</div>
               </div>
-            `;
-          }).join('')}
-        ` : ''}
-
-        ${secTot ? `
-          <div class="entry-divider"></div>
-          <div class="section-label">2nd Shot Excellence (${secTot} holes)</div>
-          ${SECOND_SHOT_OPTS.map(grade => {
-            const arr = st.secondShot[grade];
-            if (!arr.length) return '';
-            const pct = (arr.length / secTot) * 100;
-            return `
-              <div class="bar-row">
-                <div class="bar-label">Grade ${grade} (${arr.length})</div>
-                <div class="bar-track"><div class="bar-fill" style="width:${pct}%; background:${secColors[grade]};"></div></div>
-                <div class="bar-val">${pct.toFixed(0)}% · ${fmtDelta(avg(arr), 2)}</div>
+              <div class="kpi-box">
+                <div class="kpi-label">Fairway vs. Miss</div>
+                <div class="kpi-val">${avg(fwyHit) !== null ? fmtDelta(avg(fwyHit), 2) : '—'}</div>
+                <div class="kpi-sub">Miss avg: ${avg(fwyMiss) !== null ? fmtDelta(avg(fwyMiss), 2) : '—'}</div>
               </div>
-            `;
-          }).join('')}
-        ` : ''}
+            </div>
+            ${TEE_SHOT_OPTS.map(opt => {
+              const arr = st.teeShot[opt];
+              if (!arr.length) return '';
+              const pct = (arr.length / teeTot) * 100;
+              return `
+                <div class="bar-row">
+                  <div class="bar-label">${opt} (${arr.length})</div>
+                  <div class="bar-track"><div class="bar-fill" style="width:${pct}%; background:${opt === 'Fairway' ? '#16a34a' : '#eab308'};"></div></div>
+                  <div class="bar-val">${pct.toFixed(0)}% · ${fmtDelta(avg(arr), 2)}</div>
+                </div>
+              `;
+            }).join('')}
+          `;
+        })() : ''}
 
-        ${appTot ? `
-          <div class="entry-divider"></div>
-          <div class="section-label">Approach — Up &amp; Down (${appTot} holes)</div>
-          <div class="kpi-grid">
-            <div class="kpi-box">
-              <div class="kpi-label">Up &amp; Down %</div>
-              <div class="kpi-val">${((udArr.length / appTot) * 100).toFixed(0)}%</div>
-              <div class="kpi-sub">${udArr.length}/${appTot} converted</div>
-            </div>
-            <div class="kpi-box">
-              <div class="kpi-label">Score Impact</div>
-              <div class="kpi-val">${avg(udArr) !== null ? fmtDelta(avg(udArr), 2) : '—'}</div>
-              <div class="kpi-sub">When Not: ${avg(notUdArr) !== null ? fmtDelta(avg(notUdArr), 2) : '—'}</div>
-            </div>
-          </div>
-        ` : ''}
+        ${secTot ? renderGradeBlock('2nd Shot (Par 4 &amp; 5)', st.secondShot, secTot, nextDivider()) : ''}
+        ${thirdTot ? renderGradeBlock('3rd Shot (Par 5)', st.thirdShot, thirdTot, nextDivider()) : ''}
+        ${appTot ? renderGradeBlock('Approach', st.approach, appTot, nextDivider()) : ''}
+        ${sandTot ? renderGradeBlock('Sand', st.sand, sandTot, nextDivider()) : ''}
 
-        ${puttTot ? `
-          <div class="entry-divider"></div>
-          <div class="section-label">Putting (${puttTot} holes)</div>
-          <div class="kpi-grid">
-            <div class="kpi-box">
-              <div class="kpi-label">Avg Putts / 18 Eq.</div>
-              <div class="kpi-val">${((st.putt.all.reduce((a, b) => a + b, 0) / puttTot) * 18).toFixed(1)}</div>
-              <div class="kpi-sub">${(st.putt.all.reduce((a, b) => a + b, 0) / puttTot).toFixed(2)} per hole</div>
+        ${puttTot ? (() => {
+          const d = nextDivider();
+          return `
+            ${d ? '<div class="entry-divider"></div>' : ''}
+            <div class="section-label">Putting (${puttTot} holes)</div>
+            <div class="kpi-grid">
+              <div class="kpi-box">
+                <div class="kpi-label">Avg Putts / 18 Eq.</div>
+                <div class="kpi-val">${((st.putt.all.reduce((a, b) => a + b, 0) / puttTot) * 18).toFixed(1)}</div>
+                <div class="kpi-sub">${(st.putt.all.reduce((a, b) => a + b, 0) / puttTot).toFixed(2)} per hole</div>
+              </div>
+              <div class="kpi-box">
+                <div class="kpi-label">1-Putt / 3-Putt</div>
+                <div class="kpi-val">${((st.putt.byCount[1].length / puttTot) * 100).toFixed(0)}% / ${((st.putt.byCount[3].length / puttTot) * 100).toFixed(0)}%</div>
+                <div class="kpi-sub">2-Putts: ${((st.putt.byCount[2].length / puttTot) * 100).toFixed(0)}%</div>
+              </div>
             </div>
-            <div class="kpi-box">
-              <div class="kpi-label">1-Putt / 3-Putt</div>
-              <div class="kpi-val">${((st.putt.byCount[1].length / puttTot) * 100).toFixed(0)}% / ${((st.putt.byCount[3].length / puttTot) * 100).toFixed(0)}%</div>
-              <div class="kpi-sub">2-Putts: ${((st.putt.byCount[2].length / puttTot) * 100).toFixed(0)}%</div>
-            </div>
-          </div>
-        ` : ''}
+          `;
+        })() : ''}
 
-        ${(st.sand.hits.length || st.penalty.hits.length) ? `
-          <div class="entry-divider"></div>
-          <div class="section-label">Sand &amp; Penalties</div>
-          <div class="kpi-grid">
-            <div class="kpi-box">
-              <div class="kpi-label">Sand Shots</div>
-              <div class="kpi-val">${st.sand.sum}</div>
-              <div class="kpi-sub">${st.sand.hits.length ? `${st.sand.hits.length} holes · avg ${fmtDelta(avg(st.sand.hits), 2)}` : 'None logged'}</div>
+        ${st.penalty.hits.length ? (() => {
+          const d = nextDivider();
+          return `
+            ${d ? '<div class="entry-divider"></div>' : ''}
+            <div class="section-label">Penalties</div>
+            <div class="kpi-grid">
+              <div class="kpi-box">
+                <div class="kpi-label">Total Penalties</div>
+                <div class="kpi-val">${st.penalty.sum}</div>
+                <div class="kpi-sub">${st.penalty.hits.length} holes · avg ${fmtDelta(avg(st.penalty.hits), 2)}</div>
+              </div>
             </div>
-            <div class="kpi-box">
-              <div class="kpi-label">Penalties</div>
-              <div class="kpi-val">${st.penalty.sum}</div>
-              <div class="kpi-sub">${st.penalty.hits.length ? `${st.penalty.hits.length} holes · avg ${fmtDelta(avg(st.penalty.hits), 2)}` : 'None logged'}</div>
-            </div>
-          </div>
-        ` : ''}
+          `;
+        })() : ''}
       </div>
     `;
   }
@@ -2115,7 +2146,7 @@ If multiple images are provided (e.g. front 9 and back 9, or yardage side and ra
   function buildCsv() {
     const cols = [
       'round_id','date','course','tee','hole','par_mens','par_ladies','handicap',
-      'score','to_par','tee_shot','second_shot','sand','approach','putt','penalty',
+      'score','to_par','tee_shot','second_shot','third_shot','sand','approach','putt','penalty',
     ];
     const esc = v => {
       const s = String(v ?? '');
@@ -2142,8 +2173,9 @@ If multiple images are provided (e.g. front 9 and back 9, or yardage side and ra
           e.score,
           e.score - holePar,
           e.teeShot || '',
-          e.secondShot || '',
-          typeof e.sand === 'number' ? e.sand : '',
+          holePar >= 4 ? (e.secondShot || '') : '',
+          holePar === 5 ? (e.thirdShot || '') : '',
+          e.sand || '',
           e.approach || '',
           typeof e.putt === 'number' ? e.putt : '',
           typeof e.penalty === 'number' ? e.penalty : '',

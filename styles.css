@@ -455,15 +455,15 @@ html, body {
 }
 
 .cell-select.sc-par {
-  background: #ffffff;
-  border-color: #94a3b8;
-  color: #0f172a;
+  background: #dbeafe;
+  border-color: #2563eb;
+  color: #1e3a8a;
 }
 
 .cell-select.sc-bogey {
-  background: #fef3c7;
-  border-color: #d97706;
-  color: #92400e;
+  background: #fef9c3;
+  border-color: #eab308;
+  color: #854d0e;
 }
 
 .cell-select.sc-double {
@@ -472,29 +472,35 @@ html, body {
   color: #991b1b;
 }
 
-/* Grade & result tints */
+/* Grade & result tints (A=Green, B=Blue, C=Yellow, F=Red) */
 .cell-select.tone-good {
   background: #dcfce7;
-  border-color: #22c55e;
+  border-color: #16a34a;
   color: #14532d;
 }
 
 .cell-select.tone-ok {
-  background: #e0f2fe;
-  border-color: #38bdf8;
-  color: #075985;
+  background: #dbeafe;
+  border-color: #2563eb;
+  color: #1e3a8a;
 }
 
 .cell-select.tone-warn {
-  background: #fef3c7;
-  border-color: #f59e0b;
-  color: #92400e;
+  background: #fef9c3;
+  border-color: #eab308;
+  color: #854d0e;
 }
 
 .cell-select.tone-bad {
   background: #fee2e2;
-  border-color: #ef4444;
+  border-color: #dc2626;
   color: #991b1b;
+}
+
+.row-entry td.cell-na {
+  background: #eef2ef;
+  color: #94a3b8;
+  font-size: 12px;
 }
 
 /* Nine switcher */
